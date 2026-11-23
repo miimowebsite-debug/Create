@@ -101,3 +101,18 @@ export function icon(word, size = 40) {
   if (!ICONS[word]) return '';
   return `<svg class="art icon" width="${size}" height="${size}" viewBox="0 0 40 40" aria-hidden="true">${ICONS[word]}</svg>`;
 }
+
+// ---------- ユニコーンのステッカー（assets/stickers/*.png） ----------
+// HTML 1ファイルで完結するよう、画像は CSS に1回だけ埋め込む
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+const STK_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'assets', 'stickers');
+export const STICKERS = ['yay', 'thankyou', 'bow', 'imoff', 'peek', 'goodnight', 'what', 'youcandoit', 'hmm', 'seeyou'];
+export function stickerCSS() {
+  return STICKERS.filter((n) => fs.existsSync(path.join(STK_DIR, `${n}.png`)))
+    .map((n) => `.stk-${n}{background-image:url(data:image/png;base64,${fs.readFileSync(path.join(STK_DIR, `${n}.png`)).toString('base64')})}`).join('\n');
+}
+export function sticker(name, h = 22) {
+  return `<span class="stk stk-${name}" style="height:${h}mm;width:${(h * 0.78).toFixed(1)}mm"></span>`;
+}

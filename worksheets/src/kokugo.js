@@ -1,5 +1,6 @@
 // 国語：漢字（よみ・なぞり・かきとり）＋ うら面（読解・カタカナ・ことばのきまり・ことばあそび）
-import { inst, star, unicorn, sparkle } from './layout.js';
+import { inst, star, sparkle } from './layout.js';
+import { sticker } from './art.js';
 import { KANJI1 } from './data/kanji1.js';
 import { STORIES, KATAKANA_WORDS, HIRAGANA_ONLY, JOSHI, SPELL, NARABE, RIDDLES, OPPOSITES, SHIRITORI, PALINDROMES, WS_THEMES } from './data/kokugo-bank.js';
 
@@ -27,7 +28,7 @@ export function kanjiForDay(ctx) {
   const i0 = kanjiStart + ctx.studyDayIndex * newPerDay;
   const learnedEnd = Math.min(KANJI1.length, i0);
   const fresh = [];
-  for (let i = i0; i < i0 + newPerDay && i < KANJI1.length; i++) fresh.push(i);
+  if (!ctx.kanjiReviewOnly) for (let i = i0; i < i0 + newPerDay && i < KANJI1.length; i++) fresh.push(i);
   return { fresh, learnedEnd };
 }
 
@@ -134,7 +135,7 @@ function playBack(r) {
   const palHtml = [...pal[0]].map((c, i) => (i === pal[1] ? '<span class="box s"></span>' : c)).join(' ');
   return {
     html: `${inst('★', `ことばさがし「${ws.theme}」`, 'たて（↓）と よこ（→）に かくれた ことばを ○で かこもう')}
-    <div class="card tint" style="display:flex;align-items:center;gap:6mm;justify-content:center">${ws.html}<div class="muted">かくれて いる かず：${ws.words.length}こ<br><br>${unicorn(56, 2)}</div></div>
+    <div class="card tint" style="display:flex;align-items:center;gap:6mm;justify-content:center">${ws.html}<div class="muted">かくれて いる かず：${ws.words.length}こ<br><br>${sticker('peek', 26)}</div></div>
     ${inst('★', 'しりとりを つなげよう')}<div class="card shiri">${ch.map((w, i) => (blanks.includes(i) ? `<span class="w">${w[0]}${'＿'.repeat(w.length - 1)}</span>` : `<span class="w">${w}</span>`)).join('<span class="arrow">→</span>')}</div>
     <div class="row"><div class="card"><b>かいぶん</b> <span class="muted">うえから よんでも したから よんでも おなじ</span><div style="font-size:16pt;margin-top:1mm">${palHtml}</div></div>${riddleBox(rid, true)}</div>`,
     ans: `ことばさがし: ${ws.words.join('、')}　しりとり: ${ch.join('→')}　かいぶん: ${pal[0]}　なぞなぞ: ${rid[1]}`,
@@ -160,5 +161,5 @@ export function kokugoSheet(r, code, ctx) {
   const front = level.kanji ? kanjiFront(r, ctx) : kanaFront(r, level);
   const backs = [storyBack, playBack, grammarBack, kataBack, storyBack, spellBack];
   const b = backs[ctx.dayIndex % backs.length](r, ctx);
-  return { level, title: level.kanji ? 'かんじ と ことば' : level.name, front: front.html, back: b.html, answers: { front: front.ans, back: b.ans }, kanji: front.kanji || [] };
+  return { level, title: level.kanji ? (ctx.kanjiReviewOnly ? 'かんじ ふくしゅう と ことば' : 'かんじ と ことば') : level.name, front: front.html, back: b.html, answers: { front: front.ans, back: b.ans }, kanji: front.kanji || [] };
 }

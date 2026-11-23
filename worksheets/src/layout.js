@@ -1,4 +1,4 @@
-import { unicorn, face, star, sparkle, heart, rainbow } from './art.js';
+import { unicorn, face, star, sparkle, heart, rainbow, sticker, stickerCSS } from './art.js';
 
 export const SUBJECTS = {
   math: { name: 'けいさん', color: '#ff7eb9', soft: '#fff0f7', variant: 0 },
@@ -34,6 +34,8 @@ body { font-family: 'Klee One', 'Zen Maru Gothic', sans-serif; -webkit-print-col
 .page { width: 210mm; height: 297mm; padding: 9mm 11mm 8mm; margin: 0 auto 8mm; background: #fff; position: relative; overflow: hidden; display: flex; flex-direction: column; page-break-after: always; break-after: page; }
 @media print { body { background: #fff; } .page { margin: 0; } }
 .art { display: inline-block; vertical-align: middle; }
+.stk { display: inline-block; vertical-align: middle; background-size: contain; background-repeat: no-repeat; background-position: center; flex: none; }
+.head { padding-top: 1mm !important; padding-bottom: 1mm !important; }
 .head { display: flex; align-items: center; gap: 3mm; border-radius: 6mm; padding: 2mm 4mm; background: var(--soft); border: 0.6mm solid var(--c); }
 .head .title { flex: 1; }
 .badge { font-family: 'Zen Maru Gothic'; font-weight: 700; font-size: 10pt; color: #fff; background: var(--c); border-radius: 3mm; padding: 0.5mm 3mm; display: inline-block; }
@@ -172,11 +174,13 @@ body { font-family: 'Klee One', 'Zen Maru Gothic', sans-serif; -webkit-print-col
 .ak .sh b { color: #4a3b63; }
 `;
 
+const FRONT_STK = ['youcandoit', 'imoff', 'yay', 'peek', 'thankyou'];
+const BACK_STK = ['hmm', 'what', 'bow', 'seeyou', 'yay'];
 export function page({ subject, title, level, dateLabel, side, sheetNo, body, msgIndex = 0 }) {
   const s = SUBJECTS[subject];
   return `<section class="page" style="--c:${s.color};--soft:${s.soft}">
   <div class="head">
-    ${unicorn(54, s.variant + (sheetNo || 0), side === 'うら' ? 'wink' : 'happy')}
+    ${sticker((side === 'うら' ? BACK_STK : FRONT_STK)[((msgIndex || 0) + (sheetNo || 0)) % 5], 24)}
     <div class="title"><span class="badge">${s.name}</span><span class="lv">${level || ''}</span><h1>${title}</h1></div>
     <div class="side">
       <span>${dateLabel}</span><span>${side === 'うら' ? '（うら）' : '（おもて）'}</span>
@@ -195,7 +199,8 @@ export function inst(no, text, small = '') {
 }
 
 export function doc(title, pages) {
-  return `<!doctype html><html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${title}</title><style>${CSS}</style></head><body>${pages.join('\n')}</body></html>`;
+  return `<!doctype html><html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${title}</title><style>${CSS}
+${stickerCSS()}</style></head><body>${pages.join('\n')}</body></html>`;
 }
 
 export { star, rainbow, sparkle, heart, unicorn };

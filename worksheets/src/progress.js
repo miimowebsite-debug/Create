@@ -17,15 +17,27 @@ export function readLog(file) {
 }
 
 // 合格ライン（くもん式：正確さ ＋ はやさ）
-export const RULES = { minSessions: 6, advanceAcc: 0.9, advanceMinutes: { math: 12, kokugo: 18, english: 15 }, stayAcc: 0.7 };
+export const RULES = { minSessions: 6, advanceAcc: 0.9, advanceMinutes: { math: 15, kokugo: 20, english: 15 }, stayAcc: 0.7 };
 
-export function decide(log, subject, current, nextFn) {
+// かんたん記録：月に1回、教科ごとに「かんたん／ちょうど／むずかしい」と にがてな問題だけ
+// progress/monthly.csv の列: month,subject,feel,weak
+export function readMonthly(file) {
+  if (!fs.existsSync(file)) return [];
+  return fs.readFileSync(file, 'utf8').split(/\r?\n/).filter((l) => l.trim() && !l.startsWith('#') && !l.startsWith('month'))
+    .map((l) => { const [month, subject, feel, ...weak] = l.split(','); return { month: month.trim(), subject: (subject || '').trim(), feel: (feel || '').trim(), weak: weak.join(' ').trim() }; });
+}
+
+export function decide(log, subject, current, nextFn, feel = null) {
   const rows = log.filter((r) => r.subject === subject && r.level === current).slice(-10);
   const acc = rows.length ? rows.reduce((a, r) => a + r.score, 0) / rows.reduce((a, r) => a + r.total, 0) : null;
   const mins = rows.map((r) => r.minutes).filter(Boolean).sort((a, b) => a - b);
   const med = mins.length ? mins[Math.floor(mins.length / 2)] : null;
   let action = 'stay', reason = '';
-  if (!rows.length) reason = 'きろく なし → いまの レベルを つづける';
+  if (!rows.length) {
+    if (feel === 'むずかしい') { action = 'consolidate'; reason = '「むずかしい」→ おなじ レベルで ふくしゅう多め'; }
+    else if (feel) { action = 'advance'; reason = `「${feel}」→ つぎの レベルへ`; }
+    else { action = 'advance'; reason = 'きろく なし → よていどおり つぎの レベルへ（むずかしそうなら おしえてください）'; }
+  }
   else if (rows.length >= RULES.minSessions && acc >= RULES.advanceAcc && (med === null || med <= RULES.advanceMinutes[subject])) { action = 'advance'; reason = `せいかい ${(acc * 100).toFixed(0)}%・${med ?? '?'}ふん → つぎの レベルへ`; }
   else if (acc < RULES.stayAcc) { action = 'consolidate'; reason = `せいかい ${(acc * 100).toFixed(0)}% → おなじ レベルで ふくしゅう多め（まえの レベルの ちからだめしも）`; }
   else reason = `せいかい ${(acc * 100).toFixed(0)}%（${rows.length}かい） → もう すこし おなじ レベル`;

@@ -2,11 +2,20 @@
   "seed": "uni",
   "firstMonth": "2026-12",
   "start": {
-    "levels": { "math": "M05", "kokugo": "K05", "english": "E02" },
+    "levels": {
+      "math": "M05",
+      "kokugo": "K05",
+      "english": "E02"
+    },
     "volumeStage": 1
   },
-  "kokugo": { "kanjiStart": 40, "newPerDay": 2 },
-  "english": { "sightStart": 0, "sightPerWeek": 3 },
-  "lightDays": [0],
+  "kokugo": {
+    "kanjiStart": 40,
+    "newPerDay": 2
+  },
+  "english": {
+    "sightStart": 0,
+    "sightPerWeek": 3
+  },
   "override": {}
 }

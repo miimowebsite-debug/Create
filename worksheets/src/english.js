@@ -1,6 +1,6 @@
 // 英語：フォニックス ＋ サイトワーズ
 import { inst, star, unicorn, sparkle, heart } from './layout.js';
-import { icon, ICON_WORDS } from './art.js';
+import { icon, ICON_WORDS, sticker } from './art.js';
 
 export const CVC = {
   a: ['cat', 'hat', 'bat', 'mat', 'rat', 'sat', 'fan', 'can', 'man', 'pan', 'ran', 'van', 'map', 'cap', 'nap', 'tap', 'bag', 'rag', 'tag', 'wag', 'dad', 'bad', 'sad', 'had', 'jam', 'ham', 'ram'],
@@ -37,13 +37,13 @@ function nonsense(r, v) { for (;;) { const w = r.pick(CONS) + v + r.pick(CONS.fi
 
 function sightForDay(ctx) {
   const { sightStart = 0, sightPerWeek = 3 } = ctx.englishCfg || {};
-  const known = Math.min(SIGHT.length, sightStart + Math.floor(ctx.studyDayIndex * sightPerWeek / 6) + 1);
+  const known = Math.min(SIGHT.length, sightStart + Math.floor(ctx.studyDayIndex * sightPerWeek / 7) + 1);
   return { today: SIGHT[known - 1], known: SIGHT.slice(0, known) };
 }
 
 function wordsFor(level, ctx) {
   if (level.vowelsByWeek) {
-    const wk = Math.min(level.vowelsByWeek.length - 1, Math.floor(ctx.studyDayIndex / 6));
+    const wk = Math.min(level.vowelsByWeek.length - 1, Math.floor(ctx.studyDayIndex / 7));
     const v = level.vowelsByWeek[wk];
     const pool = level.mix ? level.vowelsByWeek.slice(0, wk + 1).flatMap((x) => CVC[x]) : CVC[v];
     return { v, pool, label: `short ${v}` };
@@ -79,7 +79,7 @@ function phonicsFront(r, level, ctx) {
   const fakes = Array.from({ length: 3 }, () => nonsense(r, v || 'a'));
   const mix = r.shuffle([...reals, ...fakes]);
   const b3 = `${inst(3, 'ユニコーンの ごはん', 'ほんとうに ある ことばの ほしだけ ぬろう（Real or silly?）')}
-  <div class="card tint" style="display:flex;align-items:center;gap:4mm">${unicorn(60, 1)}<div class="stars grow">${mix.map((w) => `<div class="s">${star(22, '#fff', '#9fd0f7')}${w}</div>`).join('')}</div></div>`;
+  <div class="card tint" style="display:flex;align-items:center;gap:4mm">${sticker('thankyou', 26)}<div class="stars grow">${mix.map((w) => `<div class="s">${star(22, '#fff', '#9fd0f7')}${w}</div>`).join('')}</div></div>`;
   // 4. ぬけている ぼいん
   const vw = r.sample(pool.filter((w) => w.length === 3 && !blendWords.includes(w)), 4);
   const b4 = v && CVC[v] ? `${inst(4, 'ぬけている もじは どれ？', 'a・i・u・e・o から えらんで かこう')}<div class="pick card">${vw.map((w) => `<div class="p">${icon(w, 34) || sparkle(16, '#4aa8ef')}<span class="sound"><span>${w[0]}</span><span style="border-style:dashed"></span><span>${w[2]}</span></span><span class="muted">（a i u e o）</span></div>`).join('')}</div>` : '';
@@ -105,6 +105,7 @@ function sightBack(r, level, ctx) {
   const sentenceObj = ICON_WORDS.filter((w) => pool.includes(w));
   const obj = sentenceObj.length ? r.pick(sentenceObj) : r.pick(pool);
   const sentence = known.includes('see') ? `I see a ${obj}.` : known.includes('the') ? `the ${obj}` : `a ${obj}`;
+  const listen = r.sample(pool.filter((w) => w.length === 3), 3);
   const famHtml = fam && famWords.length >= 2 ? `${inst(3, 'ことばの おうち', `-${fam} の かぞく。あたまに もじを つけて ことばを つくろう`)}
   <div class="family">${[0, 1].map((k) => `<div class="house"><span class="roof"></span><span class="fam">_${fam}</span>${[0, 1, 2].map(() => `<div class="r">${heart(10, '#9fd0f7')}<span class="line4" style="width:34mm"></span></div>`).join('')}</div>`).slice(0, 1).join('')}
   <div class="card" style="flex:1"><div class="muted">つかえる もじ</div><div style="font-family:Andika;font-size:18pt;letter-spacing:3mm">${r.shuffle([...new Set(famWords.map((w) => w[0]))].concat(r.sample(CONS, 2))).join(' ')}</div><div class="muted">ほんとうに ある ことばに なるかな？ こえに だして たしかめよう</div></div></div>` : '';
@@ -114,9 +115,11 @@ function sightBack(r, level, ctx) {
     ${inst(2, 'さがして いろを ぬろう', two.map((w, i) => `「${w}」は ${i === 0 ? 'ピンク' : 'みずいろ'}`).join('、'))}
     <div class="card tint findgrid">${grid.map((g) => `<span>${g}</span>`).join('')}</div>
     ${famHtml}
-    ${inst(fam ? 4 : 3, 'よんでみよう', 'Read it!  よめたら ほしを ぬろう')}
+    ${inst(fam ? 4 : 3, 'きいて かこう', 'Listen & write.  おうちの ひとが いう ことばを かこう')}
+    <div class="card" style="display:flex;gap:4mm;align-items:center">${listen.map((w, i) => `<span>(${i + 1})</span><span class="line4" style="width:34mm"></span>`).join('')}<span class="muted" style="font-size:7pt;transform:rotate(180deg);margin-left:auto">おうちの方：${listen.join(' / ')} をよんでください</span></div>
+    ${inst(fam ? 5 : 4, 'よんでみよう', 'Read it!  よめたら ほしを ぬろう')}
     <div class="card sent">${icon(obj, 44)} <span>${sentence}</span> <span class="grow"></span>${star(22, '#fff', '#9fd0f7')}${star(22, '#fff', '#9fd0f7')}${star(22, '#fff', '#9fd0f7')}</div>`,
-    ans: `sight: ${two.map((w, i) => `${w}×${counts[i]}`).join(', ')}${fam ? `　-${fam}: ${famWords.join(', ')}` : ''}`,
+    ans: `listen: ${listen.join(', ')}　sight: ${two.map((w, i) => `${w}×${counts[i]}`).join(', ')}${fam ? `　-${fam}: ${famWords.join(', ')}` : ''}`,
     words: two,
   };
 }

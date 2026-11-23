@@ -1,6 +1,6 @@
 {
   "month": "2026-12",
-  "generatedAt": "2026-11-23T09:59:29.012Z",
+  "generatedAt": "2026-11-23T10:18:19.552Z",
   "startState": {
     "levels": {
       "math": "M05",
@@ -13,26 +13,17 @@
     "math": {
       "level": "M05",
       "action": "stay",
-      "reason": "きろく なし → いまの レベルを つづける",
-      "acc": null,
-      "sessions": 0,
-      "medianMinutes": null
+      "reason": "さいしょの 月 → config.json の レベルから スタート"
     },
     "kokugo": {
       "level": "K05",
       "action": "stay",
-      "reason": "きろく なし → いまの レベルを つづける",
-      "acc": null,
-      "sessions": 0,
-      "medianMinutes": null
+      "reason": "さいしょの 月 → config.json の レベルから スタート"
     },
     "english": {
       "level": "E02",
       "action": "stay",
-      "reason": "きろく なし → いまの レベルを つづける",
-      "acc": null,
-      "sessions": 0,
-      "medianMinutes": null
+      "reason": "さいしょの 月 → config.json の レベルから スタート"
     }
   },
   "levels": {
@@ -46,8 +37,8 @@
     "kokugo": [],
     "english": []
   },
-  "sheets": 89,
-  "studyDays": 27,
+  "sheets": 117,
+  "studyDays": 31,
   "endState": {
     "levels": {
       "math": "M05",

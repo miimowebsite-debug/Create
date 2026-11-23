@@ -1,5 +1,6 @@
 // 計算：1年〜6年までのレベル表と問題生成
-import { inst, star, rainbow, unicorn } from './layout.js';
+import { inst, star, rainbow } from './layout.js';
+import { sticker } from './art.js';
 
 const gcd = (a, b) => (b ? gcd(b, a % b) : Math.abs(a));
 const lcm = (a, b) => (a / gcd(a, b)) * b;
@@ -153,7 +154,7 @@ export const MATH_LEVELS = [
   { code: 'M02', grade: 1, name: '10までの ひきざん', gen: ['sub10'], per: 20 },
   { code: 'M03', grade: 1, name: 'くりあがりの ある たしざん', gen: ['addCarry', 'add10'], per: 20 },
   { code: 'M04', grade: 1, name: 'くりさがりの ある ひきざん', gen: ['subBorrow', 'sub20Easy'], per: 20 },
-  { code: 'M05', grade: 1, name: 'くりあがり・くりさがり ミックス', gen: ['mixCarry'], per: 24 },
+  { code: 'M05', grade: 1, name: 'くりあがり・くりさがり ミックス', gen: ['mixCarry'], per: 20 },
   { code: 'M06', grade: 1, name: '3つの かずの けいさん', gen: ['three', 'mixCarry'], per: 20 },
   { code: 'M07', grade: 1, name: 'なんじゅう と 2けたの けいさん', gen: ['tens', 'mixCarry'], per: 24 },
   { code: 'M08', grade: 2, name: '2けた ± 1けた（くりあがり・くりさがり）', gen: ['twoOne', 'tens'], per: 24 },
@@ -266,7 +267,7 @@ function rainbowMaze(r, level, review) {
   }
   return {
     html: `${inst('★', 'にじの めいろ', `${rule}を いろで ぬって、ユニコーンを ゴールへ つれていこう`)}
-    <div class="card tint center" style="display:flex;align-items:center;gap:3mm">${unicorn(46, 1)}<table class="maze">${rows}</table>${rainbow(46)}</div>`,
+    <div class="card tint center" style="display:flex;align-items:center;gap:3mm">${sticker('imoff', 24)}<table class="maze">${rows}</table>${rainbow(46)}</div>`,
     ans: `めいろ: ${ans.join(' → ')}`,
   };
 }

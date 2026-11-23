@@ -5,11 +5,11 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { makeRng } from './rng.js';
 import { page, doc, SUBJECTS, inst } from './layout.js';
-import { unicorn, star, emptyStar, rainbow, heart, sparkle, cloud } from './art.js';
+import { star, emptyStar, rainbow, heart, sparkle, sticker } from './art.js';
 import { mathSheet, nextMathLevel, MATH_LEVELS, mathLevel } from './math.js';
 import { kokugoSheet, nextKokugoLevel, kokugoLevel } from './kokugo.js';
 import { englishSheet, nextEnglishLevel, englishLevel, SIGHT } from './english.js';
-import { readLog, decide, weakItems, habitStats } from './progress.js';
+import { readLog, readMonthly, decide, weakItems, habitStats } from './progress.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const args = Object.fromEntries(process.argv.slice(2).map((a, i, all) => (a.startsWith('--') ? [a.slice(2), all[i + 1] && !all[i + 1].startsWith('--') ? all[i + 1] : true] : null)).filter(Boolean));
@@ -25,26 +25,33 @@ const prevPlanFile = path.join(ROOT, 'output', prevMonth, 'plan.json');
 const prev = fs.existsSync(prevPlanFile) ? JSON.parse(fs.readFileSync(prevPlanFile, 'utf8')) : null;
 const log = readLog(path.join(ROOT, 'progress', 'log.csv'));
 const start = prev ? prev.endState : config.start;
-const decisions = {
-  math: decide(log, 'math', start.levels.math, nextMathLevel),
-  kokugo: decide(log, 'kokugo', start.levels.kokugo, nextKokugoLevel),
-  english: decide(log, 'english', start.levels.english, nextEnglishLevel),
-};
+const monthly = readMonthly(path.join(ROOT, 'progress', 'monthly.csv')).filter((m) => m.month === prevMonth);
+const feel = (s) => monthly.find((m) => m.subject === s)?.feel || null;
+const first = { level: null, action: 'stay', reason: 'さいしょの 月 → config.json の レベルから スタート' };
+const decisions = prev ? {
+  math: decide(log, 'math', start.levels.math, nextMathLevel, feel('math')),
+  // こくごは漢字の進みぐあいで自動（むずかしい と言われたら同じレベル）
+  kokugo: { level: start.levels.kokugo, action: feel('kokugo') === 'むずかしい' ? 'consolidate' : 'stay', reason: feel('kokugo') === 'むずかしい' ? '「むずかしい」→ 新しい漢字を 1日1字に' : '漢字の すすみぐあいで 自動' },
+  english: decide(log, 'english', start.levels.english, nextEnglishLevel, feel('english')),
+} : { math: { ...first, level: start.levels.math }, kokugo: { ...first, level: start.levels.kokugo }, english: { ...first, level: start.levels.english } };
 // 手動で上書きしたいとき：config.override.levels
 const lv = { ...Object.fromEntries(Object.entries(decisions).map(([k, d]) => [k, d.level])), ...(config.override?.[month]?.levels || {}) };
 const stage = config.override?.[month]?.volumeStage || start.volumeStage || 1;
-const review = { math: weakItems(log, 'math'), kokugo: weakItems(log, 'kokugo'), english: weakItems(log, 'english') };
+const mWeak = (s) => monthly.filter((m) => m.subject === s).flatMap((m) => m.weak.split(/\s+/).filter(Boolean));
+const review = { math: [...mWeak('math'), ...weakItems(log, 'math')], kokugo: [...mWeak('kokugo'), ...weakItems(log, 'kokugo')], english: [...mWeak('english'), ...weakItems(log, 'english')] };
 const kokugoCfg = { ...config.kokugo, kanjiStart: start.kanjiNext ?? config.kokugo.kanjiStart };
+if (decisions.kokugo.action === 'consolidate') kokugoCfg.newPerDay = 1;
+// 漢字の位置で こくごのレベルを決める
+if (!config.override?.[month]?.levels?.kokugo && ['K04', 'K05', 'K06'].includes(lv.kokugo)) lv.kokugo = kokugoCfg.kanjiStart >= 80 ? 'K06' : kokugoCfg.kanjiStart >= 40 ? 'K05' : 'K04';
 const englishCfg = { ...config.english, sightStart: start.sightNext ?? config.english.sightStart };
 
+// 平日は かるめ、土日は たっぷり（土日は6枚）
 const STAGES = {
-  1: { weekday: ['math', 'kokugo', 'english'], weekend: ['asobi', 'review'] },
-  2: { weekday: ['math', 'math', 'kokugo', 'english'], weekend: ['asobi', 'review'] },
-  3: { weekday: ['math', 'math', 'kokugo', 'kokugo', 'english'], weekend: ['asobi', 'review', 'english'] },
-  4: { weekday: ['math', 'math', 'kokugo', 'kokugo', 'english'], weekend: ['asobi', 'review', 'math'] },
+  1: { weekday: ['math', 'kokugo', 'english'], sat: ['math', 'kokugo', 'english', 'math', 'kokugo2', 'asobi'], sun: ['math', 'kokugo', 'english', 'kokugo2', 'asobi', 'review'] },
+  2: { weekday: ['math', 'math', 'kokugo', 'english'], sat: ['math', 'kokugo', 'english', 'math', 'kokugo2', 'asobi'], sun: ['math', 'kokugo', 'english', 'kokugo2', 'asobi', 'review'] },
+  3: { weekday: ['math', 'math', 'kokugo', 'kokugo2', 'english'], sat: ['math', 'math', 'kokugo', 'kokugo2', 'english', 'asobi'], sun: ['math', 'math', 'kokugo', 'kokugo2', 'english', 'review'] },
 };
-const plan = STAGES[stage];
-const lightDays = config.lightDays ?? [0]; // 0=日曜
+const plan = STAGES[stage] || STAGES[3];
 
 const WD = ['日', '月', '火', '水', '木', '金', '土'];
 const daysInMonth = new Date(Y, M, 0).getDate();
@@ -56,7 +63,6 @@ for (let d = 1; d <= daysInMonth; d++) {
   const iso = `${month}-${String(d).padStart(2, '0')}`;
   const dateLabel = `${M}/${d}（${WD[wd]}）`;
   const r = makeRng(`${config.seed || 'uni'}-${iso}`);
-  const light = lightDays.includes(wd);
   const week = Math.floor((d - 1 + new Date(Y, M - 1, 1).getDay()) / 7);
   // 1週目は少なめ → 慣れたら ふつうの量（習慣づくりは「かんたん」から）
   const volume = d <= 7 ? 0.75 : d <= 14 ? 0.9 : 1;
@@ -64,7 +70,7 @@ for (let d = 1; d <= daysInMonth; d++) {
   const mixMath = decisions.math.action === 'consolidate' ? { mixLevel: MATH_LEVELS[Math.max(0, MATH_LEVELS.findIndex((l) => l.code === lv.math) - 1)].code, mixRate: 0.3 }
     : lastWeek ? { mixLevel: nextMathLevel(lv.math).code, mixRate: 0.2 } : {};
   const ctx = { dayIndex: d - 1, studyDayIndex, volume, kokugoCfg, englishCfg, storyIndex: Math.floor((d - 1) / 3), reviewFacts: review.math, reviewKanji: review.kokugo, reviewWords: review.english, ...mixMath };
-  const subjects = light ? plan.weekend : plan.weekday;
+  const subjects = wd === 6 ? plan.sat : wd === 0 ? plan.sun : plan.weekday;
   const dayAns = { label: dateLabel, sheets: [] };
   const pagesToday = [];
   subjects.forEach((subj, si) => {
@@ -72,6 +78,7 @@ for (let d = 1; d <= daysInMonth; d++) {
     const sctx = { ...ctx, dayIndex: ctx.dayIndex + si * 3 };
     if (subj === 'math') s = mathSheet(r, lv.math, sctx);
     else if (subj === 'kokugo') s = kokugoSheet(r, lv.kokugo, sctx);
+    else if (subj === 'kokugo2') { s = kokugoSheet(r, lv.kokugo, { ...sctx, kanjiReviewOnly: true }); subjKey = 'kokugo'; }
     else if (subj === 'english') s = englishSheet(r, lv.english, sctx);
     else if (subj === 'asobi') {
       const m = mathSheet(r, lv.math, { ...sctx, volume: 0.5, dayIndex: d });
@@ -83,14 +90,14 @@ for (let d = 1; d <= daysInMonth; d++) {
       s = { level: { code: 'ふりかえり' }, title: '1しゅうかんの ふりかえり', front: `${inst('♡', 'こんしゅう がんばった けいさん', 'さいごの いちまい。ゆっくり ていねいに')}${m.front.replace(/<div class="inst">.*?<\/div>/, '')}`, back: e.back, answers: { front: m.answers.front, back: e.answers.back } };
       subjKey = 'review';
     }
-    if (!['math', 'kokugo', 'english'].includes(subj)) subjKey = subj;
+    if (!['math', 'kokugo', 'kokugo2', 'english'].includes(subj)) subjKey = subj;
     sheetCount++;
     const base = { subject: subjKey, title: s.title, level: s.level.code, dateLabel, sheetNo: si, msgIndex: d + si };
     pagesToday.push(page({ ...base, side: 'おもて', body: s.front }));
     pagesToday.push(page({ ...base, side: 'うら', body: s.back, msgIndex: d + si + 5 }));
     dayAns.sheets.push({ subject: SUBJECTS[subjKey].name, level: s.level.code, ...s.answers });
   });
-  if (!light) studyDayIndex++;
+  studyDayIndex++;
   allPages.push(...pagesToday);
   (weeks[week] ||= []).push(...pagesToday);
   answerDays.push(dayAns);
@@ -110,16 +117,26 @@ function calendarPages() {
     cells += '</tr>';
   }
   const cal = `<section class="page" style="--c:#a77cff;--soft:#f5f0ff">
-  <div class="head">${unicorn(70, 3)}<div class="title"><span class="badge">${M}がつの がんばりカレンダー</span><h1>まいにち ひとつ、ほしを ぬろう</h1></div>${rainbow(90)}</div>
+  <div class="head">${sticker('yay', 26)}<div class="title"><span class="badge">${M}がつの がんばりカレンダー</span><h1>まいにち ひとつ、ほしを ぬろう</h1></div>${sticker('seeyou', 26)}</div>
   <div class="body"><table class="cal"><tr>${WD.map((w) => `<th>${w}</th>`).join('')}</tr>${cells}</table>
   <div class="card tint" style="display:flex;gap:4mm;align-items:center">${sparkle(16, '#ff8fc7')}<div>7・14・21・28日めの ほしが ぬれたら、<b>ユニコーン ごほうび</b>！<br><span class="muted">ごほうびは おうちの ひとと きめよう：</span> <span class="line" style="display:inline-block;width:80mm;border-bottom:0.3mm solid #b9a8d6"></span></div></div>
   </div><div class="foot">${heart(12)} できなかった 日が あっても だいじょうぶ。つぎの 日に また はじめれば いい。${sparkle(11)}</div></section>`;
-  const rows = Array.from({ length: 22 }, () => `<tr>${'<td></td>'.repeat(8)}</tr>`).join('');
+  const subjRow = (name) => `<tr><td><b>${name}</b></td><td>かんたん</td><td>ちょうど</td><td>むずかしい</td><td style="width:70mm"></td></tr>`;
   const rec = `<section class="page" style="--c:#a77cff;--soft:#f5f0ff">
-  <div class="head"><div class="title"><span class="badge">おうちの方へ</span><h1>${M}月の きろく表</h1></div><div class="muted" style="max-width:95mm">まるつけ後に記入 → 月末に <b>progress/log.csv</b> へ入力すると、来月のレベル・復習問題が自動で決まります。</div></div>
-  <div class="body"><table class="log"><tr><th style="width:15mm">日付</th><th>教科</th><th>レベル</th><th>正解</th><th>問題数</th><th>分</th><th style="width:55mm">まちがえた問題（例 13-7 8+6 / 休 森 / the see）</th><th>メモ</th></tr>${rows}</table>
-  <div class="card tint" style="font-size:9.5pt;line-height:1.6"><b>今月のレベル</b>　けいさん ${lv.math}「${mathLevel(lv.math).name}」／こくご ${lv.kokugo}「${kokugoLevel(lv.kokugo).name}」／えいご ${lv.english}「${englishLevel(lv.english).name}」<br>
-  <b>声かけのコツ</b>：結果より「やりきったこと」「なおしたこと」をほめる。まちがいは消しゴムで消さず、横にもう一度書かせると“伸びた跡”が見えて自信になります。</div></div></section>`;
+  <div class="head">${sticker('thankyou', 24)}<div class="title"><span class="badge">おうちの方へ</span><h1>${M}月の「1分チェック」</h1></div></div>
+  <div class="body">
+  <div class="card tint" style="font-size:10.5pt;line-height:1.7"><b>記録は、つけなくても大丈夫です。</b><br>
+  つけない月は、予定どおり毎月1つずつレベルが進みます（漢字・サイトワーズは毎日すこしずつ）。<br>
+  「むずかしそう」「かんたんすぎる」と感じた月だけ、月末にこの表に○をつけて、写真を Claude に送るか「計算むずかしい、13-7がにがて」と一言伝えてください。</div>
+  <table class="log" style="font-size:11pt"><tr><th style="width:25mm">教科</th><th colspan="3">今月どうだった？（○をつける）</th><th>にがてだった問題（あれば）</th></tr>
+  ${subjRow('けいさん')}${subjRow('こくご')}${subjRow('えいご')}</table>
+  <table class="log" style="font-size:10pt"><tr><th>あると うれしい メモ（なくてOK）</th></tr><tr><td style="height:22mm"></td></tr></table>
+  <div class="card" style="font-size:10pt;line-height:1.7"><b>今月のレベル</b><br>けいさん ${lv.math}「${mathLevel(lv.math).name}」<br>こくご ${lv.kokugo}「${kokugoLevel(lv.kokugo).name}」<br>えいご ${lv.english}「${englishLevel(lv.english).name}」</div>
+  <div class="card" style="font-size:10pt;line-height:1.7"><b>1日の量</b>　平日 ${plan.weekday.length}枚／土日 ${plan.sat.length}枚（すべて裏表）<br>
+  <b>かかった時間</b>は子ども自身がプリントの上に書きます（自分の成長が見える＝自信になる）。<br>
+  <b>えいご</b>の「きいて かこう」は、カードのはしに さかさまで書いてある単語を読み上げてください。<br>
+  <b>声かけのコツ</b>：結果より「さいごまでやったこと」「なおしたこと」をほめる。まちがいは消さずに横で直すと“のびた跡”が見えます。</div>
+  </div><div class="foot">${heart(12)} きょうも つくえに すわれたら、それで 100てん。${sparkle(11)}</div></section>`;
   return [cal, rec];
 }
 
@@ -134,11 +151,11 @@ const akHtml = `<section class="page" style="--c:#a77cff;--soft:#f5f0ff;height:a
 fs.writeFileSync(path.join(outDir, 'answers.html'), doc(`${title} こたえ`, [akHtml]).replace('.page { width: 210mm; height: 297mm;', '.page { width: 210mm;'));
 
 // プランと次月への引き継ぎ
-const newPerDay = config.kokugo.newPerDay || 2;
+const newPerDay = kokugoCfg.newPerDay || 2;
 const endState = {
   levels: lv, volumeStage: stage,
   kanjiNext: Math.min(80, kokugoCfg.kanjiStart + studyDayIndex * newPerDay),
-  sightNext: Math.min(SIGHT.length, englishCfg.sightStart + Math.floor(studyDayIndex * (config.english.sightPerWeek || 3) / 6) + 1),
+  sightNext: Math.min(SIGHT.length, englishCfg.sightStart + Math.floor(studyDayIndex * (config.english.sightPerWeek || 3) / 7) + 1),
 };
 const planObj = { month, generatedAt: new Date().toISOString(), startState: start, decisions, levels: lv, volumeStage: stage, review, sheets: sheetCount, studyDays: studyDayIndex, endState };
 fs.writeFileSync(path.join(outDir, 'plan.json'), JSON.stringify(planObj, null, 2));
@@ -149,7 +166,7 @@ const report = `# ${title} 作成レポート
 |---|---|---|---|
 ${Object.entries(decisions).map(([k, d]) => `| ${SUBJECTS[k].name} | ${start.levels[k]} | **${lv[k]}** | ${d.reason} |`).join('\n')}
 
-- 1日の枚数: ステージ ${stage}（平日 ${plan.weekday.length}枚 / ${lightDays.map((x) => WD[x]).join('・')}曜 ${plan.weekend.length}枚、すべて裏表）
+- 1日の枚数: ステージ ${stage}（平日 ${plan.weekday.length}枚 / 土日 ${plan.sat.length}枚、すべて裏表）
 - 今月のプリント: ${sheetCount}枚（${sheetCount * 2}ページ）
 - 先月の学習日数: ${hs.daysDone}日
 - 復習に入れた問題: けいさん ${review.math.join(' ') || 'なし'} ／ かんじ ${review.kokugo.join(' ') || 'なし'} ／ えいご ${review.english.join(' ') || 'なし'}
