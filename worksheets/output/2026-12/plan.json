@@ -1,0 +1,61 @@
+{
+  "month": "2026-12",
+  "generatedAt": "2026-11-23T09:59:29.012Z",
+  "startState": {
+    "levels": {
+      "math": "M05",
+      "kokugo": "K05",
+      "english": "E02"
+    },
+    "volumeStage": 1
+  },
+  "decisions": {
+    "math": {
+      "level": "M05",
+      "action": "stay",
+      "reason": "きろく なし → いまの レベルを つづける",
+      "acc": null,
+      "sessions": 0,
+      "medianMinutes": null
+    },
+    "kokugo": {
+      "level": "K05",
+      "action": "stay",
+      "reason": "きろく なし → いまの レベルを つづける",
+      "acc": null,
+      "sessions": 0,
+      "medianMinutes": null
+    },
+    "english": {
+      "level": "E02",
+      "action": "stay",
+      "reason": "きろく なし → いまの レベルを つづける",
+      "acc": null,
+      "sessions": 0,
+      "medianMinutes": null
+    }
+  },
+  "levels": {
+    "math": "M05",
+    "kokugo": "K05",
+    "english": "E02"
+  },
+  "volumeStage": 1,
+  "review": {
+    "math": [],
+    "kokugo": [],
+    "english": []
+  },
+  "sheets": 89,
+  "studyDays": 27,
+  "endState": {
+    "levels": {
+      "math": "M05",
+      "kokugo": "K05",
+      "english": "E02"
+    },
+    "volumeStage": 1,
+    "kanjiNext": 80,
+    "sightNext": 14
+  }
+}

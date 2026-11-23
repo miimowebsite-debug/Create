@@ -1,0 +1,9 @@
+{
+  "name": "unicorn-worksheets",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "month": "node src/generate.js --month",
+    "test": "node src/selftest.js"
+  }
+}

@@ -1,0 +1,5 @@
+date,subject,level,score,total,minutes,missed,note
+# 1行 = 1枚（おもて+うら）。subject は math / kokugo / english。missed はスペース区切り
+# 例) 2026-12-01,math,M05,30,32,11,13-7 15-8,
+# 例) 2026-12-01,kokugo,K05,14,16,15,休 森,
+# 例) 2026-12-01,english,E02,10,12,9,the see,
