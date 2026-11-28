@@ -51,7 +51,7 @@ function fail(msg) {
 function avatarColor(name) {
   let h = 0;
   for (const ch of name) h = (h * 31 + ch.codePointAt(0)) % 360;
-  return `hsl(${h} 55% 48%)`;
+  return `hsl(${h} 22% 52%)`;
 }
 function avatar(name) {
   const a = document.createElement('span');
@@ -128,7 +128,7 @@ async function main() {
         </div>
       </aside>
     </div>
-    <footer class="watch-foot">ワンテイクで録画されました</footer>`;
+    <footer class="watch-foot"><span class="dot"></span>Recorded with One Take</footer>`;
 
   $('#w-title').textContent = title;
   const byline = $('#byline');
@@ -141,10 +141,12 @@ async function main() {
   for (const t of [meta.createdAt ? fmtDate(meta.createdAt) : '', meta.duration ? fmtTime(meta.duration) : '']) {
     if (!t) continue;
     const s = document.createElement('span');
+    s.className = 'meta';
     s.textContent = t;
     byline.append(s);
   }
   const countEl = document.createElement('span');
+  countEl.className = 'meta';
   byline.append(countEl);
 
   // タブ

@@ -30,12 +30,8 @@ function el(html) {
 }
 
 // 記録の一部だけを書き換える（ほかの処理が同時に書き換えても消し合わないように、毎回読み直す）
-async function patch(id, fields) {
-  const cur = await store.get(id);
-  if (!cur) return null;
-  Object.assign(cur, typeof fields === 'function' ? fields(cur) : fields);
-  await store.put(cur);
-  return cur;
+function patch(id, fields) {
+  return store.patch(id, fields);
 }
 
 // 選択肢つきの確認ダイアログ。押されたボタンの value を返す（閉じたら ''）
@@ -167,8 +163,9 @@ async function renderHome() {
       <div class="stage" id="stage">
         <canvas id="canvas" hidden></canvas>
         <div class="stage-empty" id="stage-empty">
-          <strong>画面・カメラ・声をまとめて録画</strong>
-          録画開始を押すと、共有する画面を選べます
+          <span class="stage-rec" aria-hidden="true"><span class="dot"></span>STANDBY</span>
+          <em class="stage-title">Ready when you are.</em>
+          <span class="stage-sub">画面・カメラ・声を、ひと続きで。</span>
         </div>
         <div class="countdown" id="countdown" hidden></div>
       </div>
@@ -177,7 +174,7 @@ async function renderHome() {
   view.append(studio);
   renderSetup(p);
 
-  view.append(el(`<div class="section-head"><h2>録画した動画</h2><span class="note" id="lib-note"></span></div>`));
+  view.append(el(`<div class="section-head"><div><span class="eyebrow">Library</span><h2>録画した動画</h2></div><span class="note" id="lib-note"></span></div>`));
   view.append(el(`<div class="grid" id="library"></div>`));
   await renderLibrary();
   syncFromCloud();
@@ -325,7 +322,7 @@ function renderSetup(p) {
   const screenOK = canScreen();
   const cfg = cloud.getConfig();
   panel.innerHTML = `
-    <h2>新しく録画</h2>
+    <div class="panel-head"><span class="eyebrow">New take</span><h2>新しく録画</h2></div>
     <div class="field">
       <span class="field-label">録画するもの</span>
       <div class="seg" role="radiogroup">

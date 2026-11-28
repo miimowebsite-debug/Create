@@ -40,6 +40,25 @@ export const store = {
     await tx('chunks', 'readwrite', (s) => s.delete(range(id)));
     await tx('recordings', 'readwrite', (s) => s.delete(id));
   },
+  // 読み込みと書き込みを1つのトランザクションで行う（同時に書き換えても消し合わない）
+  async patch(id, fields) {
+    const db = await open();
+    return new Promise((resolve, reject) => {
+      const t = db.transaction('recordings', 'readwrite');
+      const st = t.objectStore('recordings');
+      let out = null;
+      const req = st.get(id);
+      req.onsuccess = () => {
+        const cur = req.result;
+        if (!cur) return;
+        Object.assign(cur, typeof fields === 'function' ? fields(cur) : fields);
+        st.put(cur);
+        out = cur;
+      };
+      t.oncomplete = () => resolve(out);
+      t.onerror = () => reject(t.error);
+    });
+  },
   addChunk: (id, seq, blob) => tx('chunks', 'readwrite', (s) => s.put({ id, seq, blob })),
   async chunks(id) {
     const rows = await tx('chunks', 'readonly', (s) => s.getAll(range(id)));
