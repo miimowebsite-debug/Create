@@ -770,6 +770,7 @@ async function renderDetail(id) {
       </div>
       <aside class="side">
         <div class="box" id="share-box"></div>
+        <div class="box" id="comment-box" hidden></div>
         <div class="box">
           <h3>テロップを直す</h3>
           <p class="note">文字を直すと自動で保存され、共有中の動画にも反映されます。時刻を押すとその場面へ飛びます。</p>
@@ -941,6 +942,7 @@ async function renderShareBox(id) {
   const cfg = cloud.getConfig();
   const up = uploads.get(id);
 
+  renderCommentBox(id, r);
   if (r.cloud?.done && !up?.running) {
     box.innerHTML = `
       <h3>共有リンク</h3>
@@ -1001,6 +1003,75 @@ async function renderShareBox(id) {
   });
 }
 
+// 共有ページについたコメント（本人用）
+async function renderCommentBox(id, r) {
+  const box = $('#comment-box');
+  if (!box) return;
+  if (!r.cloud?.done || !cloud.getConfig()) {
+    box.hidden = true;
+    return;
+  }
+  box.hidden = false;
+  box.innerHTML = `
+    <h3>コメント</h3>
+    <label class="switch"><span>見る人のコメントを受け付ける<small>オフにすると、共有ページでコメントを書けなくなります（今あるコメントは残ります）</small></span><input type="checkbox" id="allow-comments"></label>
+    <div class="comment-list" id="owner-comments"><p class="note">読み込んでいます…</p></div>
+    <a class="btn btn-sm" id="reply-link" target="_blank" rel="noopener" style="align-self:flex-start">共有ページで返信する</a>`;
+  $('#allow-comments').checked = r.comments !== false;
+  $('#reply-link').href = r.sharedUrl || cloud.watchUrl(cloud.getConfig(), id);
+  $('#allow-comments').addEventListener('change', async (e) => {
+    const cur = await patch(id, { comments: e.target.checked });
+    try {
+      await cloud.putMeta(cur);
+      toast(e.target.checked ? 'コメントを受け付けます' : 'コメントを止めました');
+    } catch (err) {
+      toast(err.message, 4000);
+    }
+  });
+  const listEl = $('#owner-comments');
+  const draw = (list) => {
+    listEl.innerHTML = '';
+    if (!list.length) return listEl.append(el(`<p class="note">まだコメントはありません。</p>`));
+    for (const c of [...list].reverse()) {
+      const item = el(`<div class="comment-row"><div class="comment-head"><b></b><span class="when"></span><button class="del" type="button">消す</button></div><p></p></div>`);
+      item.querySelector('b').textContent = c.name + (c.owner ? '（あなた）' : '');
+      item.querySelector('.when').textContent = `${c.t != null ? fmtTime(c.t) + ' の場面・' : ''}${fmtDate(c.at)}`;
+      item.querySelector('p').textContent = c.text;
+      item.querySelector('.del').addEventListener('click', async () => {
+        const ok = await ask('このコメントを消しますか？', c.text.slice(0, 80), [{ value: 'yes', label: '消す', kind: 'btn-primary' }]);
+        if (ok !== 'yes') return;
+        try {
+          draw((await cloud.deleteComment(id, c.id)).comments);
+        } catch (err) {
+          toast(err.message, 4000);
+        }
+      });
+      listEl.append(item);
+    }
+  };
+  const load = async () => {
+    try {
+      draw((await cloud.getComments(id)).comments || []);
+    } catch (err) {
+      listEl.innerHTML = '';
+      listEl.append(el(`<p class="note">コメントを読み込めませんでした。</p>`));
+    }
+  };
+  await load();
+  // 開いている間は、新しいコメントを30秒ごとに読み直す
+  clearInterval(commentTimer);
+  commentTimer = setInterval(() => {
+    if (!document.body.contains(listEl)) return clearInterval(commentTimer);
+    if (document.visibilityState === 'visible') load();
+  }, 30000);
+}
+let commentTimer = null;
+// 共有ページを別タブで見て戻ってきたときも読み直す
+document.addEventListener('visibilitychange', () => {
+  const m = location.hash.match(/^#v=([a-z0-9]+)/);
+  if (document.visibilityState === 'visible' && m && $('#owner-comments')) store.get(m[1]).then((r) => r && renderCommentBox(m[1], r));
+});
+
 /* ================= クラウドの設定 ================= */
 
 async function copy(text, okMsg) {
@@ -1030,6 +1101,7 @@ function openSettings(after) {
   $('#cfg-url').value = cfg?.url || '';
   $('#cfg-token').value = cfg?.token || '';
   $('#cfg-auto').checked = cfg ? cfg.auto !== false : true;
+  $('#cfg-author').value = cfg?.author || '';
   $('#cfg-error').hidden = true;
   $('#settings').showModal();
 }
@@ -1043,7 +1115,7 @@ $('#cfg-save').addEventListener('click', async () => {
   const prev = cloud.getConfig();
   let cfg;
   try {
-    cfg = cloud.setConfig({ url: $('#cfg-url').value, token: $('#cfg-token').value, auto: $('#cfg-auto').checked });
+    cfg = cloud.setConfig({ url: $('#cfg-url').value, token: $('#cfg-token').value, auto: $('#cfg-auto').checked, author: $('#cfg-author').value.trim().slice(0, 30) });
   } catch (e) {
     return show(e.message);
   }
@@ -1062,6 +1134,12 @@ $('#cfg-save').addEventListener('click', async () => {
   }
   $('#settings').close();
   toast('クラウドにつながりました');
+  // 名前を変えたら、共有中の動画のページにも反映する
+  if ((prev?.author || '') !== (cfg.author || '')) {
+    store.all().then(async (rows) => {
+      for (const r of rows) if (r.cloud?.done) await cloud.putMeta(r).catch(() => {});
+    });
+  }
   afterSettings?.();
   if (!location.hash) renderHome();
 });

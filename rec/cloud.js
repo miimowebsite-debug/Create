@@ -94,6 +94,8 @@ export function metaFor(rec) {
     size: rec.size,
     codecs: rec.codecs,
     cues: rec.cues,
+    comments: rec.comments !== false, // 見る人がコメントできるか
+    author: (getConfig()?.author || '').slice(0, 30), // 共有ページに出す名前
   };
 }
 
@@ -240,6 +242,20 @@ export async function listCloud() {
   const cfg = getConfig();
   if (!cfg) return null;
   return api(cfg, 'list');
+}
+
+// 共有中の動画についたコメント（録画した本人として読む）
+export async function getComments(id) {
+  const cfg = getConfig();
+  const res = await fetch(`${cfg.url}/v/${id}/comments`, { cache: 'no-store' });
+  if (!res.ok) throw new Error('コメントを読み込めませんでした');
+  return res.json();
+}
+export async function deleteComment(id, cid) {
+  const cfg = getConfig();
+  const res = await fetch(`${cfg.url}/v/${id}/comments/${cid}`, { method: 'DELETE', headers: { Authorization: `Bearer ${cfg.token}` } });
+  if (!res.ok) throw new Error('コメントを消せませんでした');
+  return res.json();
 }
 
 export async function fetchMeta(id) {

@@ -38,6 +38,8 @@
           <input type="url" id="cfg-url" placeholder="https://onetake.xxxx.workers.dev" autocomplete="off"></label>
         <div class="field"><span class="field-label">合言葉（UPLOAD_TOKEN）</span>
           <div class="share-url"><input type="text" id="cfg-token" autocomplete="off" aria-label="合言葉"><button class="btn btn-sm" type="button" id="make-token">作る</button></div></div>
+        <label class="field"><span class="field-label">共有ページに出す名前（なくても可）</span>
+          <input type="text" id="cfg-author" maxlength="30" autocomplete="off" placeholder="例: 山田"></label>
         <label class="switch"><span>撮り終わったら自動でクラウドに保存<small>ブラウザのデータを消しても、動画と共有リンクが残ります</small></span><input type="checkbox" id="cfg-auto" checked></label>
         <p class="note">合言葉を知っている人はアップロードや削除ができるので、人に教えないでください。共有リンクには入りません。別のパソコンで使うときも、同じ URL と合言葉を入れれば一覧が戻ります。</p>
         <p class="warn" id="cfg-error" hidden></p>

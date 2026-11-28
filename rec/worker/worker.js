@@ -16,7 +16,7 @@ const ID = /^[a-z0-9]{6,32}$/;
 const CORS = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Methods': 'GET, HEAD, PUT, POST, DELETE, OPTIONS',
-  'Access-Control-Allow-Headers': 'Authorization, Content-Type, Range',
+  'Access-Control-Allow-Headers': 'Authorization, Content-Type, Range, X-Comment-Key',
   'Access-Control-Expose-Headers': 'Content-Range, Content-Length, Accept-Ranges, ETag',
   'Access-Control-Max-Age': '86400',
 };
@@ -191,11 +191,99 @@ async function api(req, env, url) {
   return json({ error: 'not_found' }, 404);
 }
 
+/* ---------- コメント ----------
+ * 見る人が書けるコメントを <動画ID>/comments.json に入れる。
+ * 課金を防ぐため、1本あたりの書き込み回数に上限を設ける（消したコメントも回数に数える）。
+ * Workers の Free プランは1日10万回で止まるので、読み込みも無料枠（月1000万回）を超えない。
+ */
+const MAX_COMMENTS = 500;
+const MAX_TEXT = 1000;
+const MAX_NAME = 30;
+
+async function sha256(s) {
+  const d = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(s));
+  return [...new Uint8Array(d)].map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+const publicComments = (list) =>
+  list.filter((c) => !c.deleted).map(({ id, name, text, t, at, owner }) => ({ id, name, text, t, at, owner: !!owner }));
+
+async function readComments(env, id) {
+  const obj = await env.BUCKET.get(`${id}/comments.json`);
+  if (!obj) return { list: [], etag: null };
+  return { list: await obj.json(), etag: obj.etag };
+}
+
+// 同時に書かれても消し合わないよう、読んだときから変わっていなければ書く（変わっていたら読み直す）
+async function updateComments(env, id, change) {
+  for (let i = 0; i < 4; i++) {
+    const { list, etag } = await readComments(env, id);
+    const next = await change(list);
+    if (next instanceof Response) return next;
+    const ok = await env.BUCKET.put(`${id}/comments.json`, JSON.stringify(next), {
+      httpMetadata: { contentType: 'application/json' },
+      ...(etag ? { onlyIf: { etagMatches: etag } } : {}),
+    });
+    if (ok) return json({ comments: publicComments(next) });
+  }
+  return json({ error: 'busy', message: '混み合っています。もう一度送ってください' }, 409);
+}
+
+async function comments(req, env, id, cid, isOwner) {
+  const meta = await env.BUCKET.get(`${id}/meta.json`);
+  if (!meta) return json({ error: 'not_found' }, 404);
+  const m = await meta.json();
+  const open = m.comments !== false;
+
+  if (req.method === 'GET') {
+    const { list } = await readComments(env, id);
+    return new Response(JSON.stringify({ open, comments: publicComments(list) }), {
+      headers: { ...CORS, 'Content-Type': 'application/json', 'Cache-Control': 'no-store' },
+    });
+  }
+
+  if (req.method === 'POST' && !cid) {
+    if (!open && !isOwner) return json({ error: 'closed', message: 'この動画はコメントを受け付けていません' }, 403);
+    let body;
+    try { body = await req.json(); } catch { return json({ error: 'bad_body' }, 400); }
+    const text = String(body.text || '').trim().slice(0, MAX_TEXT);
+    const name = String(body.name || '').trim().slice(0, MAX_NAME) || '名無し';
+    const t = Number.isFinite(body.t) && body.t >= 0 && body.t < 864e5 ? Math.round(body.t) : null;
+    const key = String(body.key || '');
+    if (!text) return json({ error: 'empty', message: 'コメントを書いてください' }, 400);
+    if (key.length < 16 || key.length > 128) return json({ error: 'bad_key' }, 400);
+    const keyHash = await sha256(key);
+    return updateComments(env, id, (list) => {
+      if (list.length >= MAX_COMMENTS) return json({ error: 'full', message: 'この動画のコメントは上限に達しました' }, 429);
+      const cidNew = crypto.randomUUID().slice(0, 12);
+      return [...list, { id: cidNew, name, text, t, at: Date.now(), keyHash, owner: isOwner || undefined }];
+    });
+  }
+
+  if (req.method === 'DELETE' && cid) {
+    const keyHash = isOwner ? null : await sha256(req.headers.get('x-comment-key') || '');
+    return updateComments(env, id, (list) => {
+      const c = list.find((x) => x.id === cid && !x.deleted);
+      if (!c) return json({ error: 'not_found' }, 404);
+      if (!isOwner && c.keyHash !== keyHash) return json({ error: 'forbidden', message: '自分のコメントだけ消せます' }, 403);
+      // 中身は消すが、回数の上限に数えるため印だけ残す
+      return list.map((x) => (x.id === cid ? { id: x.id, deleted: true } : x));
+    });
+  }
+  return json({ error: 'not_found' }, 404);
+}
+
 export default {
   async fetch(req, env) {
     if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: CORS });
     const url = new URL(req.url);
     if (!env.BUCKET) return json({ error: 'no_bucket', message: 'R2 バケットが BUCKET という名前で結び付けられていません' }, 500);
+
+    const cm = url.pathname.match(/^\/v\/([a-z0-9]+)\/comments(?:\/([a-z0-9-]+))?$/);
+    if (cm && ID.test(cm[1])) {
+      const auth = (req.headers.get('authorization') || '').replace(/^Bearer /, '');
+      const isOwner = !!env.UPLOAD_TOKEN && sameToken(auth, env.UPLOAD_TOKEN);
+      return comments(req, env, cm[1], cm[2], isOwner);
+    }
 
     const m = url.pathname.match(/^\/v\/([a-z0-9]+)\/([a-z0-9.]+)$/);
     if (m && (req.method === 'GET' || req.method === 'HEAD')) {
