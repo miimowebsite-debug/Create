@@ -59,6 +59,7 @@ async function apiError(res) {
   try { body = await res.json(); } catch {}
   if (res.status === 401) return new Error('合言葉が違います。Worker の UPLOAD_TOKEN と同じものを入れてください');
   if (res.status === 507) return overLimit(body);
+  if (res.status === 503 && body.error === 'budget') return Object.assign(new Error(body.message), { status: 503, budget: true });
   if (body.error === 'no_bucket') return new Error('Worker に R2 バケットが結び付けられていません（設定手順の4）');
   if (body.error === 'no_token') return new Error('Worker に UPLOAD_TOKEN が設定されていません（設定手順の5）');
   const e = new Error(`クラウドとのやりとりに失敗しました（${res.status}${body.message ? ' ' + body.message : ''}）`);
@@ -110,6 +111,10 @@ function send(cfg, method, path, body, type, onProgress) {
     xhr.onload = () => {
       if (xhr.status >= 200 && xhr.status < 300) {
         try { resolve(JSON.parse(xhr.responseText)); } catch { resolve({}); }
+      } else if (xhr.status === 503) {
+        let body = {};
+        try { body = JSON.parse(xhr.responseText); } catch {}
+        reject(Object.assign(new Error(body.message || '今月の無料枠の上限に近いため止まっています（料金はかかりません）'), { status: 503, budget: true, overLimit: true }));
       } else if (xhr.status === 507) {
         let body = {};
         try { body = JSON.parse(xhr.responseText); } catch {}
@@ -130,7 +135,7 @@ async function retry(fn, times = 4) {
     try {
       return await fn();
     } catch (e) {
-      if (i >= times - 1 || e.status === 401 || e.status === 404 || e.status === 507) throw e;
+      if (i >= times - 1 || e.status === 401 || e.status === 404 || e.status === 507 || e.status === 503) throw e;
       await new Promise((r) => setTimeout(r, 1500 * 2 ** i));
     }
   }

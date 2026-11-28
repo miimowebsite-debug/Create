@@ -163,9 +163,9 @@ async function renderHome() {
       <div class="stage" id="stage">
         <canvas id="canvas" hidden></canvas>
         <div class="stage-empty" id="stage-empty">
-          <span class="stage-rec" aria-hidden="true"><span class="dot"></span>STANDBY</span>
-          <em class="stage-title">Ready when you are.</em>
-          <span class="stage-sub">画面・カメラ・声を、ひと続きで。</span>
+          <span class="stage-dot" aria-hidden="true"></span>
+          <span class="stage-title">録画の準備ができています</span>
+          <span class="stage-sub">録画開始を押すと、共有する画面を選べます</span>
         </div>
         <div class="countdown" id="countdown" hidden></div>
       </div>
@@ -174,7 +174,7 @@ async function renderHome() {
   view.append(studio);
   renderSetup(p);
 
-  view.append(el(`<div class="section-head"><div><span class="eyebrow">Library</span><h2>録画した動画</h2></div><span class="note" id="lib-note"></span></div>`));
+  view.append(el(`<div class="section-head"><h2>録画</h2><span class="note" id="lib-note"></span></div>`));
   view.append(el(`<div class="grid" id="library"></div>`));
   await renderLibrary();
   syncFromCloud();
@@ -205,57 +205,60 @@ async function renderLibrary() {
   await paintUsage(rows);
 }
 
+// 状態は、気にしてほしいときだけ目立たせる
 function paintBadge(badge, r) {
   const up = uploads.get(r.id);
-  badge.className = 'badge pill';
+  badge.className = 'badge';
   if (up?.running) {
     badge.textContent = `送信中 ${Math.floor(up.progress * 100)}%`;
-    badge.classList.add('pill-busy');
   } else if (up?.error || (r.pendingUpload && !r.cloud?.done)) {
     badge.textContent = '送信が止まっています';
-    badge.classList.add('pill-warn');
-  } else if (r.cloud?.done && r.local === false) {
-    badge.textContent = 'クラウドのみ';
+    badge.classList.add('badge-warn');
   } else if (r.cloud?.done) {
-    badge.textContent = '共有できます';
+    badge.textContent = '共有中';
   } else {
-    badge.textContent = 'この端末だけ';
-    badge.classList.add('pill-muted');
+    badge.textContent = '';
   }
 }
 
 let cloudTotal = null;
 let cloudLimit = null;
+let cloudOps = null;
 async function paintUsage(rows) {
   const note = $('#lib-note');
   if (!note) return;
   const parts = [`${rows.length}本`];
   const u = await usage();
   if (u) parts.push(`この端末 ${fmtSize(u.used)}`);
-  if (cloudTotal != null && cloudLimit) parts.push(`クラウド ${fmtSize(cloudTotal)} / 上限 ${fmtSize(cloudLimit)}`);
   note.textContent = parts.join('・');
   paintCloudMeter();
 }
 
-// クラウドの残り（録画カードに出す）
+// クラウドの残り（録画パネルの下に1行で出す）
 function paintCloudMeter() {
   const box = $('#cloud-meter');
   if (!box) return;
+  if (!cloud.getConfig()) {
+    box.innerHTML = '';
+    const b = el(`<button class="link" type="button">共有リンクを使うには、クラウドの設定をしてください</button>`);
+    b.addEventListener('click', () => openSettings());
+    box.append(b);
+    box.className = 'meter-line';
+    return;
+  }
   if (cloudTotal == null || !cloudLimit) {
-    box.hidden = true;
+    box.textContent = '';
     return;
   }
   const left = Math.max(0, cloudLimit - cloudTotal);
-  const ratio = Math.min(1, cloudTotal / cloudLimit);
   const q = readSetup().quality === 'saver' ? 380e6 : 700e6;
   const hours = left / q;
-  box.hidden = false;
-  box.classList.toggle('low', ratio >= 0.85);
-  box.querySelector('i').style.width = `${Math.round(ratio * 100)}%`;
-  box.querySelector('.meter-text').textContent =
-    left < 50e6
-      ? 'クラウドがいっぱいです。新しい録画はこの端末にだけ保存されます（課金はされません）'
-      : `クラウドの残り ${fmtSize(left)}（この画質で約${hours >= 1 ? `${Math.floor(hours)}時間${Math.round((hours % 1) * 60)}分` : `${Math.floor(hours * 60)}分`}）`;
+  const opsRatio = cloudOps ? Math.max(cloudOps.a / cloudOps.aLimit, cloudOps.b / cloudOps.bLimit) : 0;
+  const full = left < 50e6 || opsRatio >= 1;
+  box.className = `meter-line${full || cloudTotal / cloudLimit >= 0.85 || opsRatio >= 0.85 ? ' low' : ''}`;
+  box.textContent = full
+    ? '今月の無料枠の上限です。録画はこの端末に保存されます（料金はかかりません）'
+    : `クラウドの空き ${fmtSize(left)}・あと約${hours >= 1 ? `${Math.floor(hours)}時間` : `${Math.floor(hours * 60)}分`}${opsRatio >= 0.5 ? `・今月の回数 ${Math.round(opsRatio * 100)}%` : ''}`;
 }
 
 listeners.add((id) => {
@@ -272,6 +275,7 @@ async function syncFromCloud() {
     const list = await cloud.listCloud();
     cloudTotal = list.total;
     cloudLimit = list.limit || null;
+    cloudOps = list.ops || null;
     const cloudIds = new Set(list.items.filter((i) => i.files.includes('meta.json')).map((i) => i.id));
     const local = await store.all();
     const localIds = new Set(local.map((r) => r.id));
@@ -322,57 +326,58 @@ function renderSetup(p) {
   const screenOK = canScreen();
   const cfg = cloud.getConfig();
   panel.innerHTML = `
-    <div class="panel-head"><span class="eyebrow">New take</span><h2>新しく録画</h2></div>
-    <div class="field">
-      <span class="field-label">録画するもの</span>
-      <div class="seg" role="radiogroup">
-        <input type="radio" name="mode" id="m-both" value="both" ${screenOK ? '' : 'disabled'}><label for="m-both">画面＋カメラ</label>
-        <input type="radio" name="mode" id="m-screen" value="screen" ${screenOK ? '' : 'disabled'}><label for="m-screen">画面だけ</label>
-        <input type="radio" name="mode" id="m-cam" value="cam"><label for="m-cam">カメラだけ</label>
-      </div>
-      ${screenOK ? '' : '<span class="note">この端末のブラウザは画面録画に対応していません（パソコンの Chrome / Edge で使えます）</span>'}
+    <h2>新しく録画</h2>
+    <div class="seg" role="radiogroup" aria-label="録画するもの">
+      <input type="radio" name="mode" id="m-both" value="both" ${screenOK ? '' : 'disabled'}><label for="m-both">画面＋カメラ</label>
+      <input type="radio" name="mode" id="m-screen" value="screen" ${screenOK ? '' : 'disabled'}><label for="m-screen">画面</label>
+      <input type="radio" name="mode" id="m-cam" value="cam"><label for="m-cam">カメラ</label>
     </div>
-    <div class="field" id="corner-field">
-      <span class="field-label">顔の丸ワイプの位置</span>
-      <div class="seg two">
-        <input type="radio" name="corner" id="c-left" value="left"><label for="c-left">左下</label>
-        <input type="radio" name="corner" id="c-right" value="right"><label for="c-right">右下</label>
-      </div>
-    </div>
-    <div class="field" id="cam-field">
-      <span class="field-label">カメラ</span>
-      <select id="cam-select" class="select" aria-label="使うカメラ"></select>
-      <label class="check"><input type="checkbox" id="mirror">丸ワイプを鏡のように左右反転する</label>
-      <details class="hint">
-        <summary>スマホをカメラにするには</summary>
-        <ul>
-          <li><b>Mac ＋ iPhone</b>：連係カメラ。同じ Apple ID でサインインし、Wi-Fi と Bluetooth をオンにして iPhone をパソコンの近くに置くと、一覧に「iPhone のカメラ」が出ます（macOS 13 / iOS 16 以降）</li>
-          <li><b>Windows 11 ＋ Android</b>：設定 → Bluetooth とデバイス → モバイル デバイス で「接続済みカメラ」をオンにすると、一覧に出ます</li>
-          <li><b>どの組み合わせでも</b>：Camo、DroidCam、Iriun などのアプリをスマホとパソコンに入れると、一覧に出ます</li>
-        </ul>
-        <p class="note">一覧に出ないときは、つないだあとで「カメラの一覧を更新」を押すか、ブラウザを開き直してください。</p>
-      </details>
-    </div>
-    <div class="field">
-      <span class="field-label">マイク</span>
-      <select id="mic-select" class="select" aria-label="使うマイク"></select>
-      <button class="btn btn-sm" type="button" id="list-devices" style="align-self:flex-start">カメラの一覧を更新</button>
-    </div>
-    <div class="field">
-      <span class="field-label">画質</span>
-      <div class="seg two">
-        <input type="radio" name="quality" id="q-standard" value="standard"><label for="q-standard">標準（1時間 約700MB）</label>
-        <input type="radio" name="quality" id="q-saver" value="saver"><label for="q-saver">節約（1時間 約380MB）</label>
-      </div>
-    </div>
+    ${screenOK ? '' : '<p class="note">この端末では画面録画ができません（パソコンの Chrome / Edge で使えます）</p>'}
     <label class="switch">
-      <span>自動テロップ<small>${canCaption() ? '話した言葉を文字にして、あとから直せます' : 'このブラウザは非対応です（Chrome / Edge で使えます）'}</small></span>
+      <span>自動テロップ${canCaption() ? '' : '<small>このブラウザは非対応です（Chrome / Edge で使えます）</small>'}</span>
       <input type="checkbox" id="captions" ${canCaption() ? '' : 'disabled'}>
     </label>
-    <div class="meter" id="cloud-meter" hidden><div class="progress"><i></i></div><span class="meter-text note"></span></div>
+    <details class="more" id="more">
+      <summary><span>詳細設定</span><span class="more-sum" id="more-sum"></span></summary>
+      <div class="more-body">
+        <div class="field" id="corner-field">
+          <span class="field-label">顔の位置</span>
+          <div class="seg two">
+            <input type="radio" name="corner" id="c-left" value="left"><label for="c-left">左下</label>
+            <input type="radio" name="corner" id="c-right" value="right"><label for="c-right">右下</label>
+          </div>
+        </div>
+        <div class="field" id="cam-field">
+          <span class="field-label">カメラ</span>
+          <select id="cam-select" class="select" aria-label="使うカメラ"></select>
+          <label class="check"><input type="checkbox" id="mirror">左右反転</label>
+          <details class="hint">
+            <summary>スマホをカメラにするには</summary>
+            <ul>
+              <li><b>Mac ＋ iPhone</b>：連係カメラ（同じ Apple ID・Wi-Fi と Bluetooth オン・近くに置く）</li>
+              <li><b>Windows 11 ＋ Android</b>：設定 → Bluetooth とデバイス → モバイル デバイス →「接続済みカメラ」</li>
+              <li><b>そのほか</b>：Camo、DroidCam、Iriun などのアプリ</li>
+            </ul>
+          </details>
+        </div>
+        <div class="field">
+          <span class="field-label">マイク</span>
+          <select id="mic-select" class="select" aria-label="使うマイク"></select>
+          <button class="link" type="button" id="list-devices">一覧を更新</button>
+        </div>
+        <div class="field">
+          <span class="field-label">画質</span>
+          <div class="seg two">
+            <input type="radio" name="quality" id="q-standard" value="standard"><label for="q-standard">標準</label>
+            <input type="radio" name="quality" id="q-saver" value="saver"><label for="q-saver">節約</label>
+          </div>
+          <span class="note">1時間あたり 標準 約700MB・節約 約380MB</span>
+        </div>
+      </div>
+    </details>
     <p class="warn" id="setup-warn" hidden></p>
     <button class="btn btn-rec" id="start" type="button"><span class="dot"></span>録画開始</button>
-    <p class="note">${cfg?.auto ? '撮り終わると自動でクラウドに保存され、共有リンクができます。' : cfg ? '撮り終わったら、動画の画面から共有リンクを作れます。' : '共有リンクを使うには、右上の「クラウドの設定」を一度だけ行ってください。'}録画中は一時停止して、好きなタイミングで続きから撮れます。</p>`;
+    <div class="meter-line" id="cloud-meter"></div>`;
   panel.querySelector(`input[name=mode][value=${p.mode}]`).checked = true;
   panel.querySelector(`input[name=corner][value=${p.corner}]`).checked = true;
   panel.querySelector(`input[name=quality][value=${p.quality}]`).checked = true;
@@ -383,6 +388,7 @@ function renderSetup(p) {
     $('#corner-field').hidden = mode !== 'both';
     $('#cam-field').hidden = mode === 'screen';
     $('#mirror').closest('label').hidden = mode !== 'both';
+    paintMore();
   };
   syncCorner();
   panel.addEventListener('change', (e) => {
@@ -395,6 +401,15 @@ function renderSetup(p) {
   fillDevices(false);
   paintCloudMeter();
   $('#start').addEventListener('click', startRecording);
+}
+
+// たたんだ詳細設定の横に、今の設定を短く出す
+function paintMore() {
+  const sum = $('#more-sum');
+  if (!sum) return;
+  const s = readSetup();
+  const cam = $('#cam-select')?.selectedOptions[0];
+  sum.textContent = [s.mode !== 'screen' && cam?.value ? cam.textContent : '', s.quality === 'saver' ? '節約' : '標準'].filter(Boolean).join('・');
 }
 
 function readSetup() {
@@ -438,7 +453,8 @@ async function fillDevices(ask) {
   };
   fill(camSel, 'videoinput', p.camId, '既定のカメラ（名前を見るには下のボタン）');
   fill(micSel, 'audioinput', p.micId, '既定のマイク');
-  $('#list-devices').textContent = named ? 'カメラの一覧を更新' : 'カメラとマイクの名前を表示する';
+  $('#list-devices').textContent = named ? '一覧を更新' : 'カメラとマイクの名前を表示する';
+  paintMore();
   if (named) startPreview();
 }
 navigator.mediaDevices?.addEventListener?.('devicechange', () => {
@@ -588,14 +604,14 @@ function renderRecBar() {
       <div class="rec-actions">
         <button class="btn" id="pause" type="button" disabled>一時停止</button>
         <button class="btn btn-primary" id="finish" type="button" disabled>完了して保存</button>
-        <button class="btn btn-sm wide" id="float" type="button" ${'documentPictureInPicture' in window ? '' : 'hidden'}>小窓で操作する（ほかの画面の上に出ます）</button>
+        <button class="btn btn-sm wide" id="float" type="button" ${'documentPictureInPicture' in window ? '' : 'hidden'}>小窓で操作する</button>
         <button class="btn btn-sm btn-ghost btn-danger wide" id="discard" type="button">やめて破棄</button>
       </div>
       <div class="field" ${rec.captions && canCaption() ? '' : 'hidden'}>
-        <span class="field-label">テロップ（認識中）</span>
+        <span class="field-label">テロップ</span>
         <div class="live-caption" id="live"></div>
       </div>
-      <p class="note">一時停止中は録画されません。席を外しても、あとで「再開」を押せば続きから撮れます。撮った分は数秒ごとに保存しているので、途中でブラウザが落ちても次に開いたときに戻ります。</p>
+      <p class="note">一時停止中は録画されません。「再開」で続きから撮れます。</p>
     </div>`;
   $('#pause').addEventListener('click', togglePause);
   $('#finish').addEventListener('click', finishRecording);
@@ -747,7 +763,7 @@ async function renderDetail(id) {
   view.innerHTML = `
     <div class="detail">
       <div class="detail-main">
-        <a href="./" class="btn btn-ghost btn-sm" style="align-self:flex-start">← 一覧へ</a>
+        <a href="./" class="back">← 一覧</a>
         <input class="title-input" id="title" aria-label="タイトル">
         <div id="player"></div>
         <div class="toolbar"><span class="note" id="info"></span></div>
@@ -770,7 +786,7 @@ async function renderDetail(id) {
         <div class="box" id="comment-box" hidden></div>
         <div class="box">
           <h3>テロップを直す</h3>
-          <p class="note">文字を直すと自動で保存され、共有中の動画にも反映されます。時刻を押すとその場面へ飛びます。</p>
+          <p class="note">直すと自動で保存されます。</p>
           <div class="cues" id="cues"></div>
           <button class="btn btn-sm" id="add-cue" type="button" style="align-self:flex-start">＋ 今の位置にテロップを追加</button>
         </div>
@@ -944,7 +960,7 @@ async function renderShareBox(id) {
     box.innerHTML = `
       <h3>共有リンク</h3>
       <div class="share-url"><input readonly id="share-url" aria-label="共有リンク"><button class="btn btn-sm btn-primary" id="copy" type="button">コピー</button></div>
-      <p class="note">リンクを知っている人は誰でも見られます。見る人は再生中に「字幕」ボタンでテロップを出したり消したりできます。</p>
+      <p class="note">リンクを知っている人なら誰でも見られます。</p>
       <div class="toolbar"><a class="btn btn-sm" id="open-share" target="_blank" rel="noopener">開いてみる</a><button class="btn btn-sm btn-ghost btn-danger" id="unshare" type="button">共有をやめる</button></div>`;
     const url = r.sharedUrl || cloud.watchUrl(cfg, id);
     $('#share-url').value = url;
@@ -980,7 +996,7 @@ async function renderShareBox(id) {
       <h3>クラウドに保存中</h3>
       <div class="progress"><i id="up-bar"></i></div>
       <p class="note" id="up-text"></p>
-      <p class="note">送信中もほかの録画を見たり、新しく撮ったりできます。このタブは閉じないでください（閉じても、次に開いたときに続きから送ります）。</p>`;
+      <p class="note">このタブは開いたままにしてください。</p>`;
     $('#up-bar').style.width = `${Math.round(up.progress * 100)}%`;
     const total = r.size || 0;
     $('#up-text').textContent = total ? `${fmtSize(total * up.progress)} / ${fmtSize(total)}（${Math.floor(up.progress * 100)}%）` : `${Math.floor(up.progress * 100)}%`;
@@ -990,7 +1006,7 @@ async function renderShareBox(id) {
   const size = r.size || 0;
   box.innerHTML = `
     <h3>リンクで共有</h3>
-    <p class="note">${cfg ? `クラウドに保存して、見る人用のリンクを作ります。${size ? `（${fmtSize(size)}）` : ''}` : '最初に一度だけ、無料のクラウド（Cloudflare R2）を設定します。'}</p>
+    <p class="note">${cfg ? `クラウドに保存して、リンクを作ります${size ? `（${fmtSize(size)}）` : ''}` : '最初に一度だけ、クラウドの設定が必要です'}</p>
     <p class="warn" id="share-error" ${up?.error ? '' : 'hidden'}></p>
     <button class="btn btn-primary" id="do-share" type="button">${!cfg ? 'クラウドの設定をする' : r.upload ? '続きから送る' : up?.error ? 'もう一度送る' : 'クラウドに保存して共有リンクを作る'}</button>`;
   if (up?.error) $('#share-error').textContent = up.error;
@@ -1011,7 +1027,7 @@ async function renderCommentBox(id, r) {
   box.hidden = false;
   box.innerHTML = `
     <h3>コメント</h3>
-    <label class="switch"><span>見る人のコメントを受け付ける<small>オフにすると、共有ページでコメントを書けなくなります（今あるコメントは残ります）</small></span><input type="checkbox" id="allow-comments"></label>
+    <label class="switch"><span>コメントを受け付ける</span><input type="checkbox" id="allow-comments"></label>
     <div class="comment-list" id="owner-comments"><p class="note">読み込んでいます…</p></div>
     <a class="btn btn-sm" id="reply-link" target="_blank" rel="noopener" style="align-self:flex-start">共有ページで返信する</a>`;
   $('#allow-comments').checked = r.comments !== false;
@@ -1100,6 +1116,7 @@ function openSettings(after) {
   $('#cfg-auto').checked = cfg ? cfg.auto !== false : true;
   $('#cfg-author').value = cfg?.author || '';
   $('#cfg-error').hidden = true;
+  document.querySelector('#settings .steps').open = !cfg; // まだのときは手順を開いておく
   $('#settings').showModal();
 }
 $('#open-settings').addEventListener('click', () => openSettings());

@@ -75,6 +75,10 @@ async function main() {
   let meta;
   try {
     const res = await fetch(`${base}/meta.json?t=${Date.now()}`, { cache: 'no-store' });
+    if (res.status === 503) {
+      // 録画した人のクラウドが今月の無料枠の上限に近いとき
+      return fail('この動画は、いまは一時的に見られません。来月になると見られるようになります。');
+    }
     if (!res.ok) throw new Error(res.status);
     meta = await res.json();
   } catch {
@@ -104,7 +108,6 @@ async function main() {
             <button class="btn btn-sm" data-r="1.5" aria-pressed="false" type="button">1.5x</button>
             <button class="btn btn-sm" data-r="2" aria-pressed="false" type="button">2x</button>
           </div>
-          <span class="note">${cues.length ? '右上の「字幕」でテロップの表示を切り替えられます' : ''}</span>
         </div>
       </section>
       <aside class="side-card">
@@ -128,7 +131,7 @@ async function main() {
         </div>
       </aside>
     </div>
-    <footer class="watch-foot"><span class="dot"></span>Recorded with One Take</footer>`;
+    <footer class="watch-foot"><span class="dot"></span>One Take</footer>`;
 
   $('#w-title').textContent = title;
   const byline = $('#byline');

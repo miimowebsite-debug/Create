@@ -3,12 +3,18 @@
 // - 録る人: /api/...                     … 合言葉（UPLOAD_TOKEN）を知っている人だけがアップロード・削除できる
 //
 // 必要な設定（Cloudflare のダッシュボードで）:
-//   Bindings  → R2 bucket   変数名 BUCKET
-//   Variables → Secret      名前 UPLOAD_TOKEN（自分で決めた長い合言葉）
+//   Bindings  → R2 bucket        変数名 BUCKET
+//   Bindings  → D1 database      変数名 DB（回数を数える帳簿。Workers の Free プランなら上限で止まるだけで料金はかからない）
+//   Variables → Secret           名前 UPLOAD_TOKEN（自分で決めた長い合言葉）
 //
-// 課金を防ぐしくみ:
-//   保存量が上限（初期値 9GB。R2 の無料枠 10GB より少し手前）を超えるアップロードは断る。
-//   上限を変えたいときは、Variables に LIMIT_GB（例: 9）を入れる。
+// 課金を防ぐしくみ（R2 で料金がかかりうるのは「保存量」「書き込み系の回数」「読み込み系の回数」の3つだけ）:
+//   1. 保存量: 9GB（無料枠 10GB の手前）を超えるアップロードは断る。送りかけの分も数える
+//   2. 書き込み系（Class A）: 月 90万回（無料枠 100万回の手前）で止める
+//   3. 読み込み系（Class B）: 月 900万回（無料枠 1000万回の手前）で止める
+//   R2 への呼び出しはすべて下の「帳簿つきの入口」を通り、呼ぶ前に回数を帳簿へ記入する。
+//   帳簿に書けない（D1 がない・止まっている）ときは、安全のため R2 を呼ばない。
+//   上限を下げたいときは Variables に LIMIT_GB / A_LIMIT / B_LIMIT を入れる（無料枠より上にはできない）。
+//   ※ 削除（DeleteObject）は R2 では無料なので、上限に達していても動画は消せる。
 
 const FILE = /^(video\.(?:mp4|webm)|meta\.json|thumb\.jpg)$/;
 const ID = /^[a-z0-9]{6,32}$/;
@@ -22,6 +28,85 @@ const CORS = {
 };
 
 const GB = 1000 ** 3;
+
+/* ---------- 回数の帳簿（D1） ---------- */
+class BudgetError extends Error {}
+const capped = (v, max, def) => {
+  const n = Number(v);
+  return Math.min(Number.isFinite(n) && n > 0 ? n : def, max);
+};
+const limitA = (env) => capped(env.A_LIMIT, 900_000, 900_000);
+const limitB = (env) => capped(env.B_LIMIT, 9_000_000, 9_000_000);
+const month = () => new Date().toISOString().slice(0, 7); // R2 の請求はUTCの暦月ごと
+let schemaReady = false;
+
+async function ensureSchema(env) {
+  if (schemaReady) return;
+  await env.DB.batch([
+    env.DB.prepare('CREATE TABLE IF NOT EXISTS usage (month TEXT PRIMARY KEY, a INTEGER NOT NULL DEFAULT 0, b INTEGER NOT NULL DEFAULT 0)'),
+    env.DB.prepare('CREATE TABLE IF NOT EXISTS reserve (upload_id TEXT PRIMARY KEY, size INTEGER NOT NULL, at INTEGER NOT NULL)'),
+  ]);
+  schemaReady = true;
+}
+
+// R2 を呼ぶ前に、回数を帳簿へ記入する。上限を超えるなら記入せずに止める
+async function spend(env, a, b) {
+  if (!env.DB) throw new BudgetError('no_db');
+  try {
+    await ensureSchema(env);
+    const m = month();
+    const res = await env.DB.batch([
+      env.DB.prepare('INSERT OR IGNORE INTO usage (month, a, b) VALUES (?1, 0, 0)').bind(m),
+      env.DB.prepare('UPDATE usage SET a = a + ?2, b = b + ?3 WHERE month = ?1 AND a + ?2 <= ?4 AND b + ?3 <= ?5 RETURNING a, b').bind(m, a, b, limitA(env), limitB(env)),
+    ]);
+    if (!res[1].results.length) throw new BudgetError('over_ops');
+  } catch (e) {
+    if (e instanceof BudgetError) throw e;
+    throw new BudgetError('db_error'); // 帳簿が使えないときも止める
+  }
+}
+
+async function usageNow(env) {
+  try {
+    await ensureSchema(env);
+    const row = await env.DB.prepare('SELECT a, b FROM usage WHERE month = ?1').bind(month()).first();
+    return { a: row?.a || 0, b: row?.b || 0, aLimit: limitA(env), bLimit: limitB(env) };
+  } catch {
+    return null;
+  }
+}
+
+// 送りかけの分割アップロードの大きさ（一覧に出ないので帳簿で覚えておく）
+async function reservedBytes(env) {
+  await ensureSchema(env);
+  const since = Date.now() - 8 * 864e5; // R2 は7日で送りかけを捨てる
+  const row = await env.DB.prepare('SELECT COALESCE(SUM(size), 0) AS s FROM reserve WHERE at > ?1').bind(since).first();
+  return row?.s || 0;
+}
+const reserve = (env, uploadId, size) =>
+  env.DB.prepare('INSERT OR REPLACE INTO reserve (upload_id, size, at) VALUES (?1, ?2, ?3)').bind(uploadId, size, Date.now()).run();
+const release = (env, uploadId) => env.DB.prepare('DELETE FROM reserve WHERE upload_id = ?1').bind(uploadId).run().catch(() => {});
+
+// R2 への入口。どの呼び出しも、先に帳簿へ記入してから R2 を呼ぶ
+function meteredBucket(env) {
+  const b = env.BUCKET;
+  return {
+    get: async (key, opts) => (await spend(env, 0, 1), b.get(key, opts)),
+    head: async (key) => (await spend(env, 0, 1), b.head(key)),
+    put: async (key, value, opts) => (await spend(env, 1, 0), b.put(key, value, opts)),
+    list: async (opts) => (await spend(env, 1, 0), b.list(opts)),
+    delete: (keys) => b.delete(keys), // 削除は無料
+    createMultipartUpload: async (key, opts) => (await spend(env, 1, 0), b.createMultipartUpload(key, opts)),
+    resumeMultipartUpload(key, uploadId) {
+      const up = b.resumeMultipartUpload(key, uploadId);
+      return {
+        uploadPart: async (n, body) => (await spend(env, 1, 0), up.uploadPart(n, body)),
+        complete: async (parts) => (await spend(env, 1, 0), up.complete(parts)),
+        abort: async () => (await spend(env, 1, 0), up.abort()),
+      };
+    },
+  };
+}
 const limitBytes = (env) => {
   const n = Number(env.LIMIT_GB);
   return (Number.isFinite(n) && n > 0 ? Math.min(n, 9.5) : 9) * GB; // 無料枠を超えないよう 9.5GB より上にはできない
@@ -42,7 +127,7 @@ async function usedBytes(env) {
 // 追加で size バイト置けるか。置けないなら断りの Response を返す
 async function guard(env, size) {
   const limit = limitBytes(env);
-  const used = await usedBytes(env);
+  const used = (await usedBytes(env)) + (await reservedBytes(env));
   if (!Number.isFinite(size) || size < 0) return json({ error: 'need_size' }, 411);
   if (used + size > limit) return json({ error: 'over_limit', used, limit, size }, 507);
   return null;
@@ -103,7 +188,8 @@ async function api(req, env, url) {
   const parts = url.pathname.split('/').filter(Boolean); // ['api', ...]
   const [, action, id, file] = parts;
 
-  if (action === 'ping' && req.method === 'GET') return json({ ok: true, used: await usedBytes(env), limit: limitBytes(env) });
+  if (action === 'ping' && req.method === 'GET')
+    return json({ ok: true, used: await usedBytes(env), limit: limitBytes(env), ops: await usageNow(env) });
 
   // 一覧（録画ごとに合計サイズをまとめる）
   if (action === 'list' && req.method === 'GET') {
@@ -122,17 +208,17 @@ async function api(req, env, url) {
       cursor = page.truncated ? page.cursor : undefined;
     } while (cursor);
     const list = [...items.values()];
-    return json({ items: list, total: list.reduce((n, i) => n + i.size, 0), limit: limitBytes(env) });
+    return json({ items: list, total: list.reduce((n, i) => n + i.size, 0), limit: limitBytes(env), ops: await usageNow(env) });
   }
 
   if (!ID.test(id || '')) return json({ error: 'bad_id' }, 400);
 
   // 録画をまるごと消す
   if (action === 'rec' && req.method === 'DELETE') {
-    const page = await env.BUCKET.list({ prefix: `${id}/` });
-    const keys = page.objects.map((o) => o.key);
-    if (keys.length) await env.BUCKET.delete(keys);
-    return json({ deleted: keys.length });
+    // 一覧を読む（回数に数えられる）と上限のときに消せなくなるので、決まったファイル名で直接消す（削除は無料）
+    const keys = ['video.mp4', 'video.webm', 'meta.json', 'thumb.jpg', 'comments.json'].map((f) => `${id}/${f}`);
+    await env.BUCKET.delete(keys);
+    return json({ deleted: true });
   }
 
   if (!FILE.test(file || '')) return json({ error: 'bad_file' }, 400);
@@ -154,9 +240,11 @@ async function api(req, env, url) {
     const uploadId = url.searchParams.get('uploadId');
     if (req.method === 'POST' && url.searchParams.get('step') === 'create') {
       // これから送る動画の大きさを先に聞き、上限を超えるなら始めさせない
-      const refused = await guard(env, Number(url.searchParams.get('size')));
+      const size = Number(url.searchParams.get('size'));
+      const refused = await guard(env, size);
       if (refused) return refused;
       const up = await env.BUCKET.createMultipartUpload(key, { httpMetadata: { contentType: type } });
+      await reserve(env, up.uploadId, size); // 送り終わるまで、この大きさを使用中として数える
       return json({ uploadId: up.uploadId });
     }
     if (!uploadId) return json({ error: 'no_upload_id' }, 400);
@@ -164,9 +252,6 @@ async function api(req, env, url) {
     if (req.method === 'PUT') {
       const n = Number(url.searchParams.get('part'));
       if (!Number.isInteger(n) || n < 1 || n > 10000) return json({ error: 'bad_part' }, 400);
-      // 送りかけの分割は一覧に出ないので、念のためかけらごとにも確かめる
-      const refused = await guard(env, Number(req.headers.get('content-length')));
-      if (refused) return refused;
       try {
         const part = await up.uploadPart(n, req.body);
         return json(part);
@@ -178,6 +263,7 @@ async function api(req, env, url) {
       const { parts } = await req.json();
       try {
         await up.complete(parts);
+        await release(env, uploadId);
         return json({ ok: true });
       } catch (e) {
         return json({ error: 'complete_failed', message: String(e.message || e) }, 400);
@@ -185,6 +271,7 @@ async function api(req, env, url) {
     }
     if (req.method === 'DELETE') {
       try { await up.abort(); } catch {}
+      await release(env, uploadId);
       return json({ ok: true });
     }
   }
@@ -272,11 +359,29 @@ async function comments(req, env, id, cid, isOwner) {
   return json({ error: 'not_found' }, 404);
 }
 
+const BUDGET_MESSAGE = {
+  over_ops: '今月の無料枠に近づいたため、来月1日（日本時間 午前9時）まで止めています。料金はかかりません',
+  no_db: 'Worker に D1 データベースが DB という名前で結び付けられていません（設定手順の5）。安全のため止めています',
+  db_error: '回数の帳簿（D1）が使えないため、安全のため止めています。しばらくしてからもう一度お試しください',
+};
+
 export default {
-  async fetch(req, env) {
+  async fetch(req, rawEnv) {
     if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: CORS });
+    if (!rawEnv.BUCKET) return json({ error: 'no_bucket', message: 'R2 バケットが BUCKET という名前で結び付けられていません' }, 500);
+    // ここから先の R2 の呼び出しは、すべて帳簿つきの入口を通る
+    const env = { ...rawEnv, BUCKET: meteredBucket(rawEnv) };
+    try {
+      return await route(req, env);
+    } catch (e) {
+      if (e instanceof BudgetError) return json({ error: 'budget', reason: e.message, message: BUDGET_MESSAGE[e.message] }, 503);
+      return json({ error: 'server', message: String(e?.message || e) }, 500);
+    }
+  },
+};
+
+async function route(req, env) {
     const url = new URL(req.url);
-    if (!env.BUCKET) return json({ error: 'no_bucket', message: 'R2 バケットが BUCKET という名前で結び付けられていません' }, 500);
 
     const cm = url.pathname.match(/^\/v\/([a-z0-9]+)\/comments(?:\/([a-z0-9-]+))?$/);
     if (cm && ID.test(cm[1])) {
@@ -299,5 +404,4 @@ export default {
     }
 
     return new Response('ワンテイク', { headers: { ...CORS, 'Content-Type': 'text/plain; charset=utf-8' } });
-  },
-};
+}

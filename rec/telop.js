@@ -65,7 +65,7 @@ export function mountPlayer(container, { src, cues, poster, crossOrigin, onTime 
   const setTelop = (on, remember) => {
     container.classList.toggle('no-telop', !on);
     cc.setAttribute('aria-pressed', String(on));
-    cc.textContent = on ? '字幕 ON' : '字幕 OFF';
+    cc.textContent = '字幕';
     cc.title = on ? 'テロップを消す（C キー）' : 'テロップを出す（C キー）';
     if (remember) saveTelopPref(on);
   };
