@@ -341,6 +341,25 @@ function renderSetup(p) {
         <input type="radio" name="corner" id="c-right" value="right"><label for="c-right">右下</label>
       </div>
     </div>
+    <div class="field" id="cam-field">
+      <span class="field-label">カメラ</span>
+      <select id="cam-select" class="select" aria-label="使うカメラ"></select>
+      <label class="check"><input type="checkbox" id="mirror">丸ワイプを鏡のように左右反転する</label>
+      <details class="hint">
+        <summary>スマホをカメラにするには</summary>
+        <ul>
+          <li><b>Mac ＋ iPhone</b>：連係カメラ。同じ Apple ID でサインインし、Wi-Fi と Bluetooth をオンにして iPhone をパソコンの近くに置くと、一覧に「iPhone のカメラ」が出ます（macOS 13 / iOS 16 以降）</li>
+          <li><b>Windows 11 ＋ Android</b>：設定 → Bluetooth とデバイス → モバイル デバイス で「接続済みカメラ」をオンにすると、一覧に出ます</li>
+          <li><b>どの組み合わせでも</b>：Camo、DroidCam、Iriun などのアプリをスマホとパソコンに入れると、一覧に出ます</li>
+        </ul>
+        <p class="note">一覧に出ないときは、つないだあとで「カメラの一覧を更新」を押すか、ブラウザを開き直してください。</p>
+      </details>
+    </div>
+    <div class="field">
+      <span class="field-label">マイク</span>
+      <select id="mic-select" class="select" aria-label="使うマイク"></select>
+      <button class="btn btn-sm" type="button" id="list-devices" style="align-self:flex-start">カメラの一覧を更新</button>
+    </div>
     <div class="field">
       <span class="field-label">画質</span>
       <div class="seg two">
@@ -360,20 +379,110 @@ function renderSetup(p) {
   panel.querySelector(`input[name=corner][value=${p.corner}]`).checked = true;
   panel.querySelector(`input[name=quality][value=${p.quality}]`).checked = true;
   $('#captions').checked = p.captions && canCaption();
-  const syncCorner = () => ($('#corner-field').hidden = panel.querySelector('input[name=mode]:checked').value !== 'both');
+  $('#mirror').checked = p.mirror !== false;
+  const syncCorner = () => {
+    const mode = panel.querySelector('input[name=mode]:checked').value;
+    $('#corner-field').hidden = mode !== 'both';
+    $('#cam-field').hidden = mode === 'screen';
+    $('#mirror').closest('label').hidden = mode !== 'both';
+  };
   syncCorner();
-  panel.addEventListener('change', () => {
+  panel.addEventListener('change', (e) => {
     syncCorner();
     savePrefs(readSetup());
     paintCloudMeter();
+    if (['cam-select', 'mirror'].includes(e.target.id) || e.target.name === 'mode') startPreview();
   });
+  $('#list-devices').addEventListener('click', () => fillDevices(true));
+  fillDevices(false);
   paintCloudMeter();
   $('#start').addEventListener('click', startRecording);
 }
 
 function readSetup() {
   const v = (n) => document.querySelector(`input[name=${n}]:checked`)?.value;
-  return { mode: v('mode'), corner: v('corner'), quality: v('quality'), captions: $('#captions').checked };
+  return {
+    mode: v('mode'),
+    corner: v('corner'),
+    quality: v('quality'),
+    captions: $('#captions').checked,
+    camId: $('#cam-select')?.value || '',
+    micId: $('#mic-select')?.value || '',
+    mirror: $('#mirror')?.checked ?? true,
+  };
+}
+
+/* ---- カメラ・マイクの選択とプレビュー ---- */
+
+// ask=true のときは、名前を出すために一度だけ使用許可を求める
+async function fillDevices(ask) {
+  const camSel = $('#cam-select');
+  const micSel = $('#mic-select');
+  if (!camSel || !navigator.mediaDevices?.enumerateDevices) return;
+  if (ask) {
+    try {
+      const s = await navigator.mediaDevices.getUserMedia({ video: true, audio: true });
+      s.getTracks().forEach((t) => t.stop());
+    } catch {
+      toast('カメラとマイクの使用が許可されませんでした', 4000);
+    }
+  }
+  const devices = await navigator.mediaDevices.enumerateDevices();
+  const p = loadPrefs();
+  const named = devices.some((d) => d.label);
+  const fill = (sel, kind, saved, unnamed) => {
+    const list = devices.filter((d) => d.kind === kind && d.deviceId);
+    sel.innerHTML = '';
+    const def = new Option(named ? 'パソコンの既定のもの' : unnamed, '');
+    sel.append(def);
+    list.forEach((d, i) => sel.append(new Option(d.label || `${kind === 'videoinput' ? 'カメラ' : 'マイク'} ${i + 1}`, d.deviceId)));
+    sel.value = list.some((d) => d.deviceId === saved) ? saved : '';
+  };
+  fill(camSel, 'videoinput', p.camId, '既定のカメラ（名前を見るには下のボタン）');
+  fill(micSel, 'audioinput', p.micId, '既定のマイク');
+  $('#list-devices').textContent = named ? 'カメラの一覧を更新' : 'カメラとマイクの名前を表示する';
+  if (named) startPreview();
+}
+navigator.mediaDevices?.addEventListener?.('devicechange', () => {
+  if (!rec && $('#cam-select')) fillDevices(false);
+});
+
+// 録画前に、選んだカメラの映り方を確かめられるようにする
+let preview = null;
+async function startPreview() {
+  stopPreview();
+  const stage = $('#stage');
+  const s = readSetup();
+  if (!stage || rec || s.mode === 'screen') return;
+  const token = {};
+  preview = { token, stream: null };
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({
+      video: s.camId ? { deviceId: { exact: s.camId } } : { facingMode: 'user' },
+    });
+    if (preview?.token !== token) return stream.getTracks().forEach((t) => t.stop());
+    preview.stream = stream;
+    const v = document.createElement('video');
+    v.className = 'preview';
+    v.muted = true;
+    v.playsInline = true;
+    v.srcObject = stream;
+    if (s.mode === 'both' && s.mirror) v.style.transform = 'scaleX(-1)';
+    stage.append(v);
+    v.play().catch(() => {});
+    const label = el(`<span class="preview-label">カメラの確認中（まだ録画していません）</span>`);
+    stage.append(label);
+    $('#stage-empty').hidden = true;
+  } catch {
+    if (preview?.token === token) preview = null;
+  }
+}
+function stopPreview() {
+  preview?.stream?.getTracks().forEach((t) => t.stop());
+  preview = null;
+  document.querySelectorAll('#stage video.preview, #stage .preview-label').forEach((n) => n.remove());
+  const empty = $('#stage-empty');
+  if (empty && !rec) empty.hidden = false;
 }
 
 /* ================= 録画の流れ ================= */
@@ -388,11 +497,15 @@ async function startRecording() {
   askPersist();
   const canvas = $('#canvas');
   const id = newId();
+  stopPreview();
   rec = new Recorder({
     mode: p.mode,
     camCorner: p.corner,
     captions: p.captions,
     quality: p.quality,
+    camId: p.camId,
+    micId: p.micId,
+    mirror: p.mirror,
     onTick: (ms) => updateTimer(ms),
     onLive: (t) => setLive(t),
     onWarn: (m) => toast(m, 4000),
@@ -954,6 +1067,7 @@ $('#cfg-clear').addEventListener('click', () => {
 
 function route() {
   if (rec && rec.state !== 'idle') return; // 録画中は画面を切り替えない
+  stopPreview();
   detailCleanup?.();
   detailCleanup = null;
   const m = location.hash.match(/^#v=([a-z0-9]+)/);

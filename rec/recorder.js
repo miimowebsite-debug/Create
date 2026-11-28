@@ -75,8 +75,9 @@ class Captioner {
 
 export class Recorder {
   // onChunk(seq, blob): 録画データのかけらを受け取って保存する（Promise を返す）
-  constructor({ mode, camCorner, captions, quality, onTick, onLive, onWarn, onEnded, onChunk }) {
-    Object.assign(this, { mode, camCorner, captions, quality, onTick, onLive, onWarn, onEnded, onChunk });
+  // camId / micId: 使うカメラ・マイク（空なら既定のもの）。mirror: 丸ワイプを鏡のように左右反転するか
+  constructor({ mode, camCorner, captions, quality, camId, micId, mirror = true, onTick, onLive, onWarn, onEnded, onChunk }) {
+    Object.assign(this, { mode, camCorner, captions, quality, camId, micId, mirror, onTick, onLive, onWarn, onEnded, onChunk });
     this.state = 'idle';
     this.elapsedBefore = 0;
     this.segStart = 0;
@@ -99,11 +100,22 @@ export class Recorder {
       this.streams.push(this.screen);
       this.screen.getVideoTracks()[0].addEventListener('ended', () => this.onEnded?.());
     }
+    const video = wantCam
+      ? { width: { ideal: 1920 }, height: { ideal: 1080 }, ...(this.camId ? { deviceId: { exact: this.camId } } : { facingMode: 'user' }) }
+      : false;
+    const audio = { echoCancellation: true, noiseSuppression: true, autoGainControl: true, ...(this.micId ? { deviceId: { exact: this.micId } } : {}) };
     try {
-      this.user = await navigator.mediaDevices.getUserMedia({
-        video: wantCam ? { width: { ideal: 1280 }, height: { ideal: 720 }, facingMode: 'user' } : false,
-        audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
-      });
+      try {
+        this.user = await navigator.mediaDevices.getUserMedia({ video, audio });
+      } catch (err) {
+        // 選んだカメラ・マイクが外れているときは、既定のものでやり直す
+        if (!(this.camId || this.micId) || !['OverconstrainedError', 'NotFoundError', 'NotReadableError'].includes(err?.name)) throw err;
+        this.user = await navigator.mediaDevices.getUserMedia({
+          video: wantCam ? { width: { ideal: 1920 }, height: { ideal: 1080 }, facingMode: 'user' } : false,
+          audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+        });
+        this.onWarn?.('選んだカメラかマイクが見つからなかったので、パソコンのものを使います');
+      }
       this.streams.push(this.user);
     } catch (err) {
       if (!wantScreen) throw err;
@@ -113,6 +125,12 @@ export class Recorder {
     this.screenVideo = wantScreen ? await videoOf(this.screen) : null;
     this.camVideo = this.user?.getVideoTracks().length ? await videoOf(new MediaStream(this.user.getVideoTracks())) : null;
     if (this.mode === 'cam' && !this.camVideo) throw new Error('カメラが見つかりません');
+    // 録画中にカメラ（スマホなど）が外れたら、丸ワイプを消して知らせる
+    this.user?.getVideoTracks()[0]?.addEventListener('ended', () => {
+      if (this.state === 'idle') return;
+      if (this.mode === 'both') this.camVideo = null;
+      this.onWarn?.('カメラが切れました。つなぎ直したら、一度「完了」して撮り直してください');
+    });
 
     const q = QUALITY[this.quality];
     const base = this.screenVideo || this.camVideo;
@@ -164,7 +182,7 @@ export class Recorder {
     ctx.shadowColor = 'transparent';
     ctx.clip();
     ctx.translate(x + d / 2, 0);
-    ctx.scale(-1, 1);
+    if (this.mirror) ctx.scale(-1, 1);
     ctx.drawImage(v, -dw / 2, y + (d - dh) / 2, dw, dh);
     ctx.restore();
     ctx.beginPath();
