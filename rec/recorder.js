@@ -69,12 +69,14 @@ class Captioner {
   }
   start() { this.active = true; this.safeStart(); }
   pause() { this.active = false; try { this.r.stop(); } catch {} }
-  stop() { this.pause(); return this.cues.sort((a, b) => a.start - b.start); }
+  stop() { this.pause(); return this.snapshot(); }
+  snapshot() { return [...this.cues].sort((a, b) => a.start - b.start); }
 }
 
 export class Recorder {
-  constructor({ mode, camCorner, captions, quality, onTick, onLive, onWarn, onEnded }) {
-    Object.assign(this, { mode, camCorner, captions, quality, onTick, onLive, onWarn, onEnded });
+  // onChunk(seq, blob): 録画データのかけらを受け取って保存する（Promise を返す）
+  constructor({ mode, camCorner, captions, quality, onTick, onLive, onWarn, onEnded, onChunk }) {
+    Object.assign(this, { mode, camCorner, captions, quality, onTick, onLive, onWarn, onEnded, onChunk });
     this.state = 'idle';
     this.elapsedBefore = 0;
     this.segStart = 0;
@@ -180,15 +182,26 @@ export class Recorder {
       tracks.push(...audio.stream.getAudioTracks());
     }
     this.mime = pickMime();
-    this.chunks = [];
+    this.seq = 0;
+    this.writing = Promise.resolve();
     this.mr = new MediaRecorder(new MediaStream(tracks), {
       mimeType: this.mime || undefined,
       videoBitsPerSecond: QUALITY[this.quality].bitrate,
       audioBitsPerSecond: 96_000,
+      // 2秒ごとに区切りを入れる。シークが軽くなり、落ちたときも直前まで残る
+      videoKeyFrameIntervalDuration: 2000,
     });
     this.mime = this.mr.mimeType || this.mime || 'video/webm';
-    this.mr.ondataavailable = (e) => e.data.size && this.chunks.push(e.data);
-    this.mr.start(1000);
+    this.mr.ondataavailable = (e) => {
+      if (!e.data.size) return;
+      const seq = this.seq++;
+      // 書き込みは順番に。失敗したら知らせる（空き容量不足など）
+      this.writing = this.writing.then(() => this.onChunk(seq, e.data)).catch((err) => {
+        this.writeError = err;
+        this.onWarn?.('録画データを保存できませんでした。パソコンの空き容量を確かめてください');
+      });
+    };
+    this.mr.start(2000);
     this.state = 'recording';
     this.segStart = performance.now();
     if (this.captions && canCaption()) {
@@ -214,6 +227,11 @@ export class Recorder {
     this.cap?.start();
   }
 
+  // 途中経過（落ちたときの復元用）
+  progress() {
+    return { duration: this.clock(), cues: this.cap ? this.cap.snapshot() : [], thumb: this.thumb };
+  }
+
   async finish() {
     const duration = this.clock();
     this.state = 'stopping';
@@ -221,8 +239,8 @@ export class Recorder {
     const stopped = new Promise((r) => (this.mr.onstop = r));
     if (this.mr.state !== 'inactive') this.mr.stop();
     await stopped;
+    await this.writing;
     const result = {
-      blob: new Blob(this.chunks, { type: this.mime }),
       mime: this.mime,
       duration,
       width: this.canvas.width,

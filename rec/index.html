@@ -15,28 +15,30 @@
   <body>
     <header class="wrap top">
       <a class="brand" href="./"><span class="brand-mark" aria-hidden="true"></span><span class="brand-name">ワンテイク</span></a>
-      <button class="btn btn-ghost btn-sm" id="open-settings" type="button">共有の設定</button>
+      <button class="btn btn-ghost btn-sm" id="open-settings" type="button">クラウドの設定</button>
     </header>
 
     <main class="wrap" id="view"></main>
 
     <dialog id="settings">
       <form class="dlg" method="dialog" id="settings-form">
-        <h2>共有リンクの設定（無料）</h2>
-        <p class="note">動画を置く場所として Supabase の無料プランを使います（1ファイル50MBまで、合計1GBまで）。最初に一度だけ設定してください。</p>
+        <h2>クラウドの設定（無料枠 10GB）</h2>
+        <p class="note">動画の保存と共有リンクに Cloudflare R2 を使います。1時間の動画もそのまま置けて、見る人が何回再生しても料金はかかりません。最初に一度だけ設定してください（15分ほど）。</p>
         <ol>
-          <li><a href="https://supabase.com/dashboard" target="_blank" rel="noopener">supabase.com</a> で無料アカウントを作り、New project でプロジェクトを作る</li>
-          <li>左メニュー <b>Storage</b> → <b>New bucket</b>。名前を <code>recordings</code> にして <b>Public bucket</b> をオンにして作る</li>
-          <li>左メニュー <b>SQL Editor</b> に下の文を貼って <b>Run</b></li>
-          <li><b>Project Settings → API</b>（または Data API / API Keys）の <b>Project URL</b> と <b>anon public</b>（publishable）キーを下に貼る</li>
+          <li><a href="https://dash.cloudflare.com/sign-up" target="_blank" rel="noopener">Cloudflare</a> で無料アカウントを作る</li>
+          <li>左メニュー <b>R2 Object Storage</b> を開いて有効にする（無料プランでもカード登録が必要です。10GB までは請求されません）。<b>Create bucket</b> で <code>onetake</code> という名前のバケットを作る</li>
+          <li>左メニュー <b>Workers &amp; Pages</b> → <b>Create</b> → <b>Start with Hello World</b> で、名前を <code>onetake</code> にして <b>Deploy</b>。<b>Edit code</b> を開き、中身を全部消して
+            <button class="btn btn-sm" type="button" id="copy-worker">Worker のコードをコピー</button> したものを貼り、<b>Deploy</b></li>
+          <li>その Worker の <b>Settings → Bindings → Add → R2 bucket</b>。Variable name を <code>BUCKET</code>、バケットを <code>onetake</code> にして保存</li>
+          <li>下の「作る」で合言葉を作り、Worker の <b>Settings → Variables and Secrets → Add</b> で、Type を <b>Secret</b>、名前を <code>UPLOAD_TOKEN</code>、値に合言葉を貼って <b>Deploy</b></li>
+          <li>Worker の URL（<code>https://onetake.〜.workers.dev</code>）を下に貼って「保存」</li>
         </ol>
-        <pre id="setup-sql"></pre>
-        <button class="btn btn-sm" type="button" id="copy-sql" style="align-self:flex-start">SQLをコピー</button>
-        <label class="field"><span class="field-label">PROJECT URL</span>
-          <input type="url" id="cfg-url" placeholder="https://xxxxxxxx.supabase.co" autocomplete="off"></label>
-        <label class="field"><span class="field-label">ANON / PUBLISHABLE KEY</span>
-          <input type="text" id="cfg-key" placeholder="eyJhbGciOi... または sb_publishable_..." autocomplete="off"></label>
-        <p class="note">キーはこのブラウザの中だけに保存され、共有リンクには入りません。</p>
+        <label class="field"><span class="field-label">WORKER の URL</span>
+          <input type="url" id="cfg-url" placeholder="https://onetake.xxxx.workers.dev" autocomplete="off"></label>
+        <div class="field"><span class="field-label">合言葉（UPLOAD_TOKEN）</span>
+          <div class="share-url"><input type="text" id="cfg-token" autocomplete="off" aria-label="合言葉"><button class="btn btn-sm" type="button" id="make-token">作る</button></div></div>
+        <label class="switch"><span>撮り終わったら自動でクラウドに保存<small>ブラウザのデータを消しても、動画と共有リンクが残ります</small></span><input type="checkbox" id="cfg-auto" checked></label>
+        <p class="note">合言葉を知っている人はアップロードや削除ができるので、人に教えないでください。共有リンクには入りません。別のパソコンで使うときも、同じ URL と合言葉を入れれば一覧が戻ります。</p>
         <p class="warn" id="cfg-error" hidden></p>
         <div class="dlg-actions">
           <button class="btn btn-ghost" value="cancel" type="submit" formnovalidate>閉じる</button>
@@ -50,10 +52,7 @@
       <form class="dlg" method="dialog">
         <h2 id="confirm-title"></h2>
         <p id="confirm-body" class="note"></p>
-        <div class="dlg-actions">
-          <button class="btn" value="no">やめる</button>
-          <button class="btn btn-primary" value="yes" id="confirm-yes"></button>
-        </div>
+        <div class="dlg-actions" id="confirm-actions"></div>
       </form>
     </dialog>
   </body>

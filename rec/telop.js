@@ -34,11 +34,21 @@ export function splitCue(start, end, text, max = 28) {
   });
 }
 
-// <div class="player"><video/><div class="telop"/></div> を作って字幕を同期させる
-export function mountPlayer(container, { src, cues, poster, onTime }) {
+// テロップの表示・非表示（見る人ごとにこのブラウザで覚える）
+const TELOP_KEY = 'onetake.telop';
+function telopPref() {
+  try { return localStorage.getItem(TELOP_KEY) !== 'off'; } catch { return true; }
+}
+function saveTelopPref(on) {
+  try { localStorage.setItem(TELOP_KEY, on ? 'on' : 'off'); } catch {}
+}
+
+// <div class="player"><video/><div class="telop"/><button class="cc"/></div> を作って字幕を同期させる
+export function mountPlayer(container, { src, cues, poster, crossOrigin, onTime }) {
   container.innerHTML = '';
   container.classList.add('player');
   const video = document.createElement('video');
+  if (crossOrigin) video.crossOrigin = 'anonymous';
   video.controls = true;
   video.playsInline = true;
   video.preload = 'metadata';
@@ -47,7 +57,25 @@ export function mountPlayer(container, { src, cues, poster, onTime }) {
   const telop = document.createElement('div');
   telop.className = 'telop';
   telop.setAttribute('aria-live', 'off');
-  container.append(video, telop);
+  const cc = document.createElement('button');
+  cc.type = 'button';
+  cc.className = 'cc';
+  container.append(video, telop, cc);
+
+  const setTelop = (on, remember) => {
+    container.classList.toggle('no-telop', !on);
+    cc.setAttribute('aria-pressed', String(on));
+    cc.textContent = on ? '字幕 ON' : '字幕 OFF';
+    cc.title = on ? 'テロップを消す（C キー）' : 'テロップを出す（C キー）';
+    if (remember) saveTelopPref(on);
+  };
+  const toggle = () => setTelop(container.classList.contains('no-telop'), true);
+  cc.addEventListener('click', toggle);
+  setTelop(telopPref(), false);
+  cc.hidden = !cues.length;
+  container.addEventListener('keydown', (e) => {
+    if ((e.key === 'c' || e.key === 'C') && !e.metaKey && !e.ctrlKey && e.target.tagName !== 'TEXTAREA') toggle();
+  });
 
   let list = cues;
   let raf = 0;
@@ -62,13 +90,17 @@ export function mountPlayer(container, { src, cues, poster, onTime }) {
     update();
     raf = video.paused ? 0 : requestAnimationFrame(loop);
   };
-  video.addEventListener('play', () => { if (!raf) loop(); });
+  container.classList.add('is-paused');
+  video.addEventListener('play', () => {
+    container.classList.remove('is-paused');
+    if (!raf) loop();
+  });
+  video.addEventListener('pause', () => container.classList.add('is-paused'));
   video.addEventListener('seeked', update);
   video.addEventListener('timeupdate', update);
   return {
     video,
-    setCues(c) { list = c; update(); },
-    setTelop(on) { container.classList.toggle('no-telop', !on); },
+    setCues(c) { list = c; cc.hidden = !c.length; update(); },
     seek(ms) { video.currentTime = ms / 1000; update(); },
   };
 }
@@ -114,9 +146,12 @@ function wrap(ctx, text, maxW) {
 }
 
 // 動画を等速で再生しながらテロップを描き込み、もう一度録画する（動画の長さぶん時間がかかる）
-export async function burnIn(blob, cues, { mimeType, bitrate, onProgress, signal }) {
+// source は Blob（この端末の動画）か URL（クラウドの動画）
+export async function burnIn(source, cues, { mimeType, bitrate, onProgress, signal }) {
   const video = document.createElement('video');
-  video.src = URL.createObjectURL(blob);
+  const isBlob = source instanceof Blob;
+  if (!isBlob) video.crossOrigin = 'anonymous';
+  video.src = isBlob ? URL.createObjectURL(source) : source;
   video.playsInline = true;
   await new Promise((r, j) => { video.onloadedmetadata = r; video.onerror = () => j(new Error('動画を読み込めません')); });
   const w = video.videoWidth, h = video.videoHeight;
@@ -160,7 +195,7 @@ export async function burnIn(blob, cues, { mimeType, bitrate, onProgress, signal
   await video.play();
   await done;
   ac.close();
-  URL.revokeObjectURL(video.src);
+  if (isBlob) URL.revokeObjectURL(video.src);
   if (signal?.aborted) throw new DOMException('中止しました', 'AbortError');
   return new Blob(chunks, { type: mimeType });
 }

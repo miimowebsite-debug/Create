@@ -1,14 +1,12 @@
-// 視聴ページ: ?p=<supabaseプロジェクト>&v=<動画ID> から動画とテロップを読み込んで再生する
+// 視聴ページ: ?w=<Worker のホスト>&v=<動画ID> から動画とテロップを読み込んで再生する
 import { $, fmtTime, fmtDate, fixDuration } from './util.js';
 import { mountPlayer } from './telop.js';
-import { BUCKET } from './share.js';
 
 const view = $('#view');
 const q = new URLSearchParams(location.search);
 const id = q.get('v') || '';
-let origin = '';
-if (/^[a-z0-9]+$/.test(q.get('p') || '')) origin = `https://${q.get('p')}.supabase.co`;
-else if (/^https:\/\/[^/]+$/.test(q.get('u') || '')) origin = q.get('u');
+const host = q.get('w') || '';
+const origin = /^[a-z0-9.-]+\.[a-z]{2,}$/i.test(host) ? `https://${host}` : '';
 
 function fail(msg) {
   view.innerHTML = '';
@@ -20,7 +18,7 @@ function fail(msg) {
 
 async function main() {
   if (!origin || !/^[a-z0-9]+$/.test(id)) return fail('リンクが正しくありません。送ってもらったリンクをもう一度確かめてください。');
-  const base = `${origin}/storage/v1/object/public/${BUCKET}/${id}`;
+  const base = `${origin}/v/${id}`;
   let meta;
   try {
     const res = await fetch(`${base}/meta.json?t=${Date.now()}`, { cache: 'no-store' });
@@ -48,7 +46,7 @@ async function main() {
             <button class="btn btn-sm" data-r="1.5" aria-pressed="false" type="button">1.5x</button>
             <button class="btn btn-sm" data-r="2" aria-pressed="false" type="button">2x</button>
           </div>
-          <label class="switch" style="gap:8px"><input type="checkbox" id="telop-on" checked>テロップ</label>
+          <span class="note">動画の右上の「字幕」ボタンでテロップを出したり消したりできます</span>
         </div>
       </div>
       <aside class="side" ${cues.length ? '' : 'hidden'}>
@@ -85,6 +83,7 @@ async function main() {
     src: `${base}/${file}`,
     cues,
     poster: `${base}/thumb.jpg`,
+    crossOrigin: true,
     onTime: (ms, c) => {
       const row = c ? rows[cues.indexOf(c)] : null;
       if (row === active) return;
@@ -95,7 +94,6 @@ async function main() {
   });
   fixDuration(player.video);
   player.video.addEventListener('error', () => fail('動画を再生できませんでした。別のブラウザ（Chrome など）で開いてみてください。'));
-  $('#telop-on').addEventListener('change', (e) => player.setTelop(e.target.checked));
   for (const b of document.querySelectorAll('.speed button')) {
     b.addEventListener('click', () => {
       player.video.playbackRate = Number(b.dataset.r);

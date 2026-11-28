@@ -1,0 +1,10 @@
+# コマンドラインで公開する場合用（ダッシュボードでコードを貼る場合は不要）
+#   npx wrangler deploy
+#   npx wrangler secret put UPLOAD_TOKEN
+name = "onetake"
+main = "worker.js"
+compatibility_date = "2025-06-01"
+
+[[r2_buckets]]
+binding = "BUCKET"
+bucket_name = "onetake"

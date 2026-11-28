@@ -107,7 +107,7 @@ h1, h2, h3 { text-wrap: balance; line-height: 1.3; margin: 0; }
   overflow: hidden;
 }
 @media (max-width: 760px) { .studio { grid-template-columns: minmax(0, 1fr); } }
-@media (min-width: 761px) { .stage { aspect-ratio: auto; min-height: 380px; } }
+@media (min-width: 761px) { .studio > .stage { aspect-ratio: auto; min-height: 380px; height: 100%; } }
 .stage {
   position: relative;
   background: #0b0d12;
@@ -179,6 +179,11 @@ h1, h2, h3 { text-wrap: balance; line-height: 1.3; margin: 0; }
 .card-title { font-weight: 700; font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .card-meta { font-size: 12px; color: var(--muted); display: flex; gap: 8px; align-items: center; }
 .pill { font-size: 11px; font-weight: 700; padding: 0 8px; border-radius: 999px; background: color-mix(in srgb, var(--ok) 16%, transparent); color: var(--ok); }
+.pill-busy { background: color-mix(in srgb, var(--accent) 16%, transparent); color: var(--accent); }
+.pill-warn { background: color-mix(in srgb, var(--rec) 16%, transparent); color: var(--rec); }
+.pill-muted { background: var(--surface-2); color: var(--muted); }
+.dlg code { font-family: var(--mono); font-size: 12px; background: var(--surface-2); padding: 1px 5px; border-radius: 4px; }
+.dlg ol .btn { margin-top: 4px; }
 .empty { border: 1px dashed var(--line); border-radius: 12px; padding: 28px; text-align: center; color: var(--muted); grid-column: 1 / -1; }
 
 /* ---------- プレーヤー（詳細・視聴ページ共通） ---------- */
@@ -198,6 +203,18 @@ h1, h2, h3 { text-wrap: balance; line-height: 1.3; margin: 0; }
     0.09em 0 0 #111, -0.09em 0 0 #111, 0 0.09em 0 #111, 0 -0.09em 0 #111, 0 0.15em 0.3em rgba(0, 0, 0, 0.6);
 }
 .player.no-telop .telop { display: none; }
+.cc {
+  position: absolute; top: 10px; right: 10px; z-index: 2;
+  border: 1px solid rgba(255, 255, 255, 0.35); border-radius: 8px;
+  background: rgba(10, 12, 18, 0.66); color: #fff;
+  font-weight: 900; font-size: 13px; padding: 5px 10px; cursor: pointer;
+  opacity: 0.9; transition: opacity 0.2s;
+}
+.cc[aria-pressed='true'] { background: #fff; color: #111; border-color: #fff; }
+.cc:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+@media (hover: hover) {
+  .player:not(:hover):not(.is-paused) .cc:not(:focus-visible) { opacity: 0; }
+}
 
 .detail { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 24px; padding-bottom: 48px; }
 @media (max-width: 900px) { .detail { grid-template-columns: minmax(0, 1fr); } }
