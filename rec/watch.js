@@ -51,7 +51,7 @@ function fail(msg) {
 function avatarColor(name) {
   let h = 0;
   for (const ch of name) h = (h * 31 + ch.codePointAt(0)) % 360;
-  return `hsl(${h} 22% 52%)`;
+  return `hsl(${h} 24% 56%)`; // くすみカラー
 }
 function avatar(name) {
   const a = document.createElement('span');
@@ -119,7 +119,7 @@ async function main() {
           <form class="composer" id="composer">
             <textarea id="c-text" maxlength="1000" placeholder="コメントを書く…" aria-label="コメント"></textarea>
             <div class="composer-row">
-              <input type="text" id="c-name" maxlength="30" placeholder="名前（なくても可）" aria-label="名前">
+              <input type="text" id="c-name" maxlength="30" placeholder="お名前（任意）" aria-label="名前">
               <label class="at-chip"><input type="checkbox" id="c-at" checked><span id="c-at-label">0:00 の場面に</span></label>
               <button class="btn btn-sm btn-primary" id="c-send" type="submit">送る</button>
             </div>

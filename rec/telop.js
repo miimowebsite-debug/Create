@@ -118,7 +118,7 @@ export function drawTelop(ctx, w, h, text) {
   if (!text) return;
   const size = Math.round(Math.min(w * 0.038, h * 0.07));
   ctx.save();
-  ctx.font = `900 ${size}px 'Noto Sans JP', 'Hiragino Sans', sans-serif`;
+  ctx.font = `900 ${size}px 'Zen Maru Gothic', 'Hiragino Maru Gothic ProN', sans-serif`;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'alphabetic';
   ctx.lineJoin = 'round';
