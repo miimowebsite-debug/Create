@@ -1,0 +1,273 @@
+// 録画本体: 画面・カメラ・マイクを1枚のキャンバスに合成して MediaRecorder で記録する
+import { workerTicker } from './util.js';
+import { splitCue } from './telop.js';
+
+export const QUALITY = {
+  standard: { maxW: 1920, bitrate: 1_500_000, label: '標準' },
+  saver: { maxW: 1280, bitrate: 750_000, label: '節約' },
+};
+
+export function pickMime() {
+  const list = [
+    'video/mp4;codecs=avc1.42E01F,mp4a.40.2',
+    'video/mp4;codecs=avc1,opus',
+    'video/mp4',
+    'video/webm;codecs=vp9,opus',
+    'video/webm;codecs=vp8,opus',
+    'video/webm',
+  ];
+  return list.find((m) => window.MediaRecorder?.isTypeSupported?.(m)) || '';
+}
+
+export const canScreen = () => !!navigator.mediaDevices?.getDisplayMedia;
+export const canCaption = () => !!(window.SpeechRecognition || window.webkitSpeechRecognition);
+
+// 音声認識でテロップを作る（Chrome / Edge）。録画時間を基準にした時刻で記録する
+class Captioner {
+  constructor(clock, onLive, onError) {
+    this.clock = clock;
+    this.onLive = onLive;
+    this.onError = onError;
+    this.cues = [];
+    this.active = false;
+    this.phraseStart = null;
+    const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+    const r = (this.r = new SR());
+    r.lang = 'ja-JP';
+    r.continuous = true;
+    r.interimResults = true;
+    r.onresult = (e) => {
+      let interim = '';
+      for (let i = e.resultIndex; i < e.results.length; i++) {
+        const res = e.results[i];
+        const text = res[0].transcript;
+        if (this.phraseStart == null) this.phraseStart = Math.max(0, this.clock() - 600);
+        if (res.isFinal) {
+          const end = this.clock();
+          const start = Math.min(this.phraseStart, end - 400);
+          this.cues.push(...splitCue(Math.max(0, start), end + 300, text));
+          this.phraseStart = null;
+          this.lastFinal = text;
+        } else interim += text;
+      }
+      this.onLive(interim || this.lastFinal || '');
+    };
+    r.onerror = (e) => {
+      if (e.error === 'not-allowed' || e.error === 'service-not-allowed') {
+        this.active = false;
+        this.onError('音声認識が許可されなかったので、テロップなしで録画します');
+      }
+    };
+    r.onend = () => {
+      this.phraseStart = null;
+      // 無音が続くと勝手に終わるので、録画中は付け直す
+      if (this.active) setTimeout(() => this.active && this.safeStart(), 250);
+    };
+  }
+  safeStart() {
+    try { this.r.start(); } catch {}
+  }
+  start() { this.active = true; this.safeStart(); }
+  pause() { this.active = false; try { this.r.stop(); } catch {} }
+  stop() { this.pause(); return this.cues.sort((a, b) => a.start - b.start); }
+}
+
+export class Recorder {
+  constructor({ mode, camCorner, captions, quality, onTick, onLive, onWarn, onEnded }) {
+    Object.assign(this, { mode, camCorner, captions, quality, onTick, onLive, onWarn, onEnded });
+    this.state = 'idle';
+    this.elapsedBefore = 0;
+    this.segStart = 0;
+    this.streams = [];
+  }
+
+  clock = () => this.elapsedBefore + (this.state === 'recording' ? performance.now() - this.segStart : 0);
+
+  // 画面と（必要なら）カメラ・マイクを取得して、キャンバスにプレビューを出す
+  async prepare(canvas) {
+    const wantScreen = this.mode !== 'cam';
+    const wantCam = this.mode !== 'screen';
+    if (wantScreen) {
+      this.screen = await navigator.mediaDevices.getDisplayMedia({
+        video: { frameRate: 30, width: { ideal: 1920 }, height: { ideal: 1080 } },
+        audio: true,
+        selfBrowserSurface: 'exclude',
+        surfaceSwitching: 'include',
+      });
+      this.streams.push(this.screen);
+      this.screen.getVideoTracks()[0].addEventListener('ended', () => this.onEnded?.());
+    }
+    try {
+      this.user = await navigator.mediaDevices.getUserMedia({
+        video: wantCam ? { width: { ideal: 1280 }, height: { ideal: 720 }, facingMode: 'user' } : false,
+        audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+      });
+      this.streams.push(this.user);
+    } catch (err) {
+      if (!wantScreen) throw err;
+      this.onWarn?.('カメラ・マイクが使えないので、画面だけを録画します');
+    }
+
+    this.screenVideo = wantScreen ? await videoOf(this.screen) : null;
+    this.camVideo = this.user?.getVideoTracks().length ? await videoOf(new MediaStream(this.user.getVideoTracks())) : null;
+    if (this.mode === 'cam' && !this.camVideo) throw new Error('カメラが見つかりません');
+
+    const q = QUALITY[this.quality];
+    const base = this.screenVideo || this.camVideo;
+    const sw = base.videoWidth || 1280, sh = base.videoHeight || 720;
+    const scale = Math.min(1, q.maxW / sw);
+    canvas.width = Math.round((sw * scale) / 2) * 2;
+    canvas.height = Math.round((sh * scale) / 2) * 2;
+    this.canvas = canvas;
+    this.ctx = canvas.getContext('2d');
+    this.stopTick = workerTicker(30, () => this.draw());
+    this.draw();
+  }
+
+  draw() {
+    const { ctx, canvas } = this;
+    if (!ctx) return;
+    const W = canvas.width, H = canvas.height;
+    ctx.fillStyle = '#0b0d12';
+    ctx.fillRect(0, 0, W, H);
+    if (this.screenVideo) {
+      ctx.drawImage(this.screenVideo, 0, 0, W, H);
+      if (this.camVideo) this.drawBubble(W, H);
+    } else if (this.camVideo) {
+      const v = this.camVideo;
+      // 全面カメラ: はみ出す分を切り取る（文字が逆にならないよう反転はしない）
+      const s = Math.max(W / v.videoWidth, H / v.videoHeight);
+      const dw = v.videoWidth * s, dh = v.videoHeight * s;
+      ctx.drawImage(v, (W - dw) / 2, (H - dh) / 2, dw, dh);
+    }
+    if (!this.thumb && this.state === 'recording' && this.clock() > 800) this.thumb = snapshot(canvas);
+    if (this.state === 'recording') this.onTick?.(this.clock());
+  }
+
+  drawBubble(W, H) {
+    const ctx = this.ctx, v = this.camVideo;
+    const d = Math.round(Math.min(W, H) * 0.26);
+    const m = Math.round(Math.min(W, H) * 0.035);
+    const x = this.camCorner === 'right' ? W - d - m : m;
+    const y = H - d - m;
+    const s = Math.max(d / v.videoWidth, d / v.videoHeight);
+    const dw = v.videoWidth * s, dh = v.videoHeight * s;
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(x + d / 2, y + d / 2, d / 2, 0, Math.PI * 2);
+    ctx.shadowColor = 'rgba(0,0,0,0.35)';
+    ctx.shadowBlur = d * 0.08;
+    ctx.fillStyle = '#000';
+    ctx.fill();
+    ctx.shadowColor = 'transparent';
+    ctx.clip();
+    ctx.translate(x + d / 2, 0);
+    ctx.scale(-1, 1);
+    ctx.drawImage(v, -dw / 2, y + (d - dh) / 2, dw, dh);
+    ctx.restore();
+    ctx.beginPath();
+    ctx.arc(x + d / 2, y + d / 2, d / 2 - 1.5, 0, Math.PI * 2);
+    ctx.lineWidth = Math.max(3, d * 0.025);
+    ctx.strokeStyle = 'rgba(255,255,255,0.9)';
+    ctx.stroke();
+  }
+
+  start() {
+    const tracks = [...this.canvas.captureStream(30).getVideoTracks()];
+    const audio = mixAudio([this.user, this.screen].filter(Boolean));
+    if (audio) {
+      this.audioCtx = audio.ctx;
+      tracks.push(...audio.stream.getAudioTracks());
+    }
+    this.mime = pickMime();
+    this.chunks = [];
+    this.mr = new MediaRecorder(new MediaStream(tracks), {
+      mimeType: this.mime || undefined,
+      videoBitsPerSecond: QUALITY[this.quality].bitrate,
+      audioBitsPerSecond: 96_000,
+    });
+    this.mime = this.mr.mimeType || this.mime || 'video/webm';
+    this.mr.ondataavailable = (e) => e.data.size && this.chunks.push(e.data);
+    this.mr.start(1000);
+    this.state = 'recording';
+    this.segStart = performance.now();
+    if (this.captions && canCaption()) {
+      this.cap = new Captioner(this.clock, (t) => this.onLive?.(t), (m) => this.onWarn?.(m));
+      this.cap.start();
+    }
+  }
+
+  pause() {
+    if (this.state !== 'recording') return;
+    this.elapsedBefore = this.clock();
+    this.state = 'paused';
+    this.mr.pause();
+    this.cap?.pause();
+    this.onLive?.('');
+  }
+
+  resume() {
+    if (this.state !== 'paused') return;
+    this.segStart = performance.now();
+    this.state = 'recording';
+    this.mr.resume();
+    this.cap?.start();
+  }
+
+  async finish() {
+    const duration = this.clock();
+    this.state = 'stopping';
+    const cues = this.cap ? this.cap.stop() : [];
+    const stopped = new Promise((r) => (this.mr.onstop = r));
+    if (this.mr.state !== 'inactive') this.mr.stop();
+    await stopped;
+    const result = {
+      blob: new Blob(this.chunks, { type: this.mime }),
+      mime: this.mime,
+      duration,
+      width: this.canvas.width,
+      height: this.canvas.height,
+      cues: cues.map((c) => ({ ...c, end: Math.min(c.end, duration) })),
+      thumb: this.thumb || snapshot(this.canvas),
+    };
+    this.dispose();
+    return result;
+  }
+
+  dispose() {
+    this.state = 'idle';
+    this.stopTick?.();
+    this.cap?.pause();
+    try { if (this.mr && this.mr.state !== 'inactive') this.mr.stop(); } catch {}
+    for (const s of this.streams) s.getTracks().forEach((t) => t.stop());
+    this.audioCtx?.close();
+    this.streams = [];
+  }
+}
+
+function videoOf(stream) {
+  const v = document.createElement('video');
+  v.muted = true;
+  v.playsInline = true;
+  v.srcObject = stream;
+  return new Promise((resolve) => {
+    v.onloadedmetadata = () => v.play().then(() => resolve(v), () => resolve(v));
+  });
+}
+
+function mixAudio(streams) {
+  const sources = streams.filter((s) => s.getAudioTracks().length);
+  if (!sources.length) return null;
+  const ctx = new AudioContext();
+  const dest = ctx.createMediaStreamDestination();
+  for (const s of sources) ctx.createMediaStreamSource(new MediaStream(s.getAudioTracks())).connect(dest);
+  return { ctx, stream: dest.stream };
+}
+
+function snapshot(canvas) {
+  const c = document.createElement('canvas');
+  c.width = 480;
+  c.height = Math.round((480 * canvas.height) / canvas.width);
+  c.getContext('2d').drawImage(canvas, 0, 0, c.width, c.height);
+  return c.toDataURL('image/jpeg', 0.78);
+}
