@@ -24,6 +24,7 @@
       <form class="dlg" method="dialog" id="settings-form">
         <h2>クラウドの設定（無料枠 10GB）</h2>
         <p class="note">動画の保存と共有リンクに Cloudflare R2 を使います。1時間の動画もそのまま置けて、見る人が何回再生しても料金はかかりません。最初に一度だけ設定してください（15分ほど）。</p>
+        <p class="note"><b>勝手に課金されないしくみ：</b>保存量が 9GB（無料枠 10GB の少し手前）に達すると、それ以上のアップロードは Worker が断ります。Workers は <b>Free プランのまま</b>使ってください（有料プランにしないこと）。</p>
         <ol>
           <li><a href="https://dash.cloudflare.com/sign-up" target="_blank" rel="noopener">Cloudflare</a> で無料アカウントを作る</li>
           <li>左メニュー <b>R2 Object Storage</b> を開いて有効にする（無料プランでもカード登録が必要です。10GB までは請求されません）。<b>Create bucket</b> で <code>onetake</code> という名前のバケットを作る</li>

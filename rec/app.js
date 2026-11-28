@@ -91,9 +91,15 @@ function startUpload(id) {
       uploads.delete(id);
       emit(id);
       toast('クラウドに保存しました。共有リンクが使えます');
+      if (cloudTotal != null) cloudTotal += r.size || 0;
     } catch (e) {
       state.error = e.message || 'アップロードに失敗しました';
       state.running = false;
+      if (e.overLimit) {
+        // 上限で止まったものは自動では送り直さない
+        await patch(id, { pendingUpload: false });
+        toast('クラウドの上限に達したので、この動画は送っていません（課金はされません）', 5000);
+      }
       emit(id);
     }
   })();
@@ -222,14 +228,37 @@ function paintBadge(badge, r) {
 }
 
 let cloudTotal = null;
+let cloudLimit = null;
 async function paintUsage(rows) {
   const note = $('#lib-note');
   if (!note) return;
   const parts = [`${rows.length}本`];
   const u = await usage();
   if (u) parts.push(`この端末 ${fmtSize(u.used)}`);
-  if (cloudTotal != null) parts.push(`クラウド ${fmtSize(cloudTotal)} / 無料枠 10GB`);
+  if (cloudTotal != null && cloudLimit) parts.push(`クラウド ${fmtSize(cloudTotal)} / 上限 ${fmtSize(cloudLimit)}`);
   note.textContent = parts.join('・');
+  paintCloudMeter();
+}
+
+// クラウドの残り（録画カードに出す）
+function paintCloudMeter() {
+  const box = $('#cloud-meter');
+  if (!box) return;
+  if (cloudTotal == null || !cloudLimit) {
+    box.hidden = true;
+    return;
+  }
+  const left = Math.max(0, cloudLimit - cloudTotal);
+  const ratio = Math.min(1, cloudTotal / cloudLimit);
+  const q = readSetup().quality === 'saver' ? 380e6 : 700e6;
+  const hours = left / q;
+  box.hidden = false;
+  box.classList.toggle('low', ratio >= 0.85);
+  box.querySelector('i').style.width = `${Math.round(ratio * 100)}%`;
+  box.querySelector('.meter-text').textContent =
+    left < 50e6
+      ? 'クラウドがいっぱいです。新しい録画はこの端末にだけ保存されます（課金はされません）'
+      : `クラウドの残り ${fmtSize(left)}（この画質で約${hours >= 1 ? `${Math.floor(hours)}時間${Math.round((hours % 1) * 60)}分` : `${Math.floor(hours * 60)}分`}）`;
 }
 
 listeners.add((id) => {
@@ -245,6 +274,7 @@ async function syncFromCloud() {
   try {
     const list = await cloud.listCloud();
     cloudTotal = list.total;
+    cloudLimit = list.limit || null;
     const cloudIds = new Set(list.items.filter((i) => i.files.includes('meta.json')).map((i) => i.id));
     const local = await store.all();
     const localIds = new Set(local.map((r) => r.id));
@@ -322,6 +352,7 @@ function renderSetup(p) {
       <span>自動テロップ<small>${canCaption() ? '話した言葉を文字にして、あとから直せます' : 'このブラウザは非対応です（Chrome / Edge で使えます）'}</small></span>
       <input type="checkbox" id="captions" ${canCaption() ? '' : 'disabled'}>
     </label>
+    <div class="meter" id="cloud-meter" hidden><div class="progress"><i></i></div><span class="meter-text note"></span></div>
     <p class="warn" id="setup-warn" hidden></p>
     <button class="btn btn-rec" id="start" type="button"><span class="dot"></span>録画開始</button>
     <p class="note">${cfg?.auto ? '撮り終わると自動でクラウドに保存され、共有リンクができます。' : cfg ? '撮り終わったら、動画の画面から共有リンクを作れます。' : '共有リンクを使うには、右上の「クラウドの設定」を一度だけ行ってください。'}録画中は一時停止して、好きなタイミングで続きから撮れます。</p>`;
@@ -334,7 +365,9 @@ function renderSetup(p) {
   panel.addEventListener('change', () => {
     syncCorner();
     savePrefs(readSetup());
+    paintCloudMeter();
   });
+  paintCloudMeter();
   $('#start').addEventListener('click', startRecording);
 }
 
@@ -838,7 +871,7 @@ async function renderShareBox(id) {
     <h3>リンクで共有</h3>
     <p class="note">${cfg ? `クラウドに保存して、見る人用のリンクを作ります。${size ? `（${fmtSize(size)}）` : ''}` : '最初に一度だけ、無料のクラウド（Cloudflare R2）を設定します。'}</p>
     <p class="warn" id="share-error" ${up?.error ? '' : 'hidden'}></p>
-    <button class="btn btn-primary" id="do-share" type="button">${!cfg ? 'クラウドの設定をする' : up?.error || r.upload ? '続きから送る' : 'クラウドに保存して共有リンクを作る'}</button>`;
+    <button class="btn btn-primary" id="do-share" type="button">${!cfg ? 'クラウドの設定をする' : r.upload ? '続きから送る' : up?.error ? 'もう一度送る' : 'クラウドに保存して共有リンクを作る'}</button>`;
   if (up?.error) $('#share-error').textContent = up.error;
   $('#do-share').addEventListener('click', () => {
     if (!cloud.getConfig()) return openSettings(() => renderShareBox(id));

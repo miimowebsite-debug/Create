@@ -15,9 +15,11 @@ export function fmtDate(ts) {
   return `${d.getFullYear()}/${p(d.getMonth() + 1)}/${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
 }
 
+// 容量の表示（クラウドの料金表と同じく 1GB = 1000MB で数える）
 export function fmtSize(bytes) {
-  if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))}KB`;
-  return `${(bytes / 1024 / 1024).toFixed(1)}MB`;
+  if (bytes < 1e6) return `${Math.max(1, Math.round(bytes / 1e3))}KB`;
+  if (bytes < 1e9) return `${(bytes / 1e6).toFixed(bytes < 1e7 ? 1 : 0)}MB`;
+  return `${(bytes / 1e9).toFixed(2)}GB`;
 }
 
 export function newId() {

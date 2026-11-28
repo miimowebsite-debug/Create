@@ -5,6 +5,10 @@
 // 必要な設定（Cloudflare のダッシュボードで）:
 //   Bindings  → R2 bucket   変数名 BUCKET
 //   Variables → Secret      名前 UPLOAD_TOKEN（自分で決めた長い合言葉）
+//
+// 課金を防ぐしくみ:
+//   保存量が上限（初期値 9GB。R2 の無料枠 10GB より少し手前）を超えるアップロードは断る。
+//   上限を変えたいときは、Variables に LIMIT_GB（例: 9）を入れる。
 
 const FILE = /^(video\.(?:mp4|webm)|meta\.json|thumb\.jpg)$/;
 const ID = /^[a-z0-9]{6,32}$/;
@@ -16,6 +20,33 @@ const CORS = {
   'Access-Control-Expose-Headers': 'Content-Range, Content-Length, Accept-Ranges, ETag',
   'Access-Control-Max-Age': '86400',
 };
+
+const GB = 1000 ** 3;
+const limitBytes = (env) => {
+  const n = Number(env.LIMIT_GB);
+  return (Number.isFinite(n) && n > 0 ? Math.min(n, 9.5) : 9) * GB; // 無料枠を超えないよう 9.5GB より上にはできない
+};
+
+// 今の保存量（バイト）
+async function usedBytes(env) {
+  let used = 0;
+  let cursor;
+  do {
+    const page = await env.BUCKET.list({ cursor, limit: 1000 });
+    for (const o of page.objects) used += o.size;
+    cursor = page.truncated ? page.cursor : undefined;
+  } while (cursor);
+  return used;
+}
+
+// 追加で size バイト置けるか。置けないなら断りの Response を返す
+async function guard(env, size) {
+  const limit = limitBytes(env);
+  const used = await usedBytes(env);
+  if (!Number.isFinite(size) || size < 0) return json({ error: 'need_size' }, 411);
+  if (used + size > limit) return json({ error: 'over_limit', used, limit, size }, 507);
+  return null;
+}
 
 const json = (data, status = 200) =>
   new Response(JSON.stringify(data), { status, headers: { ...CORS, 'Content-Type': 'application/json' } });
@@ -66,7 +97,7 @@ async function api(req, env, url) {
   const parts = url.pathname.split('/').filter(Boolean); // ['api', ...]
   const [, action, id, file] = parts;
 
-  if (action === 'ping' && req.method === 'GET') return json({ ok: true });
+  if (action === 'ping' && req.method === 'GET') return json({ ok: true, used: await usedBytes(env), limit: limitBytes(env) });
 
   // 一覧（録画ごとに合計サイズをまとめる）
   if (action === 'list' && req.method === 'GET') {
@@ -85,7 +116,7 @@ async function api(req, env, url) {
       cursor = page.truncated ? page.cursor : undefined;
     } while (cursor);
     const list = [...items.values()];
-    return json({ items: list, total: list.reduce((n, i) => n + i.size, 0) });
+    return json({ items: list, total: list.reduce((n, i) => n + i.size, 0), limit: limitBytes(env) });
   }
 
   if (!ID.test(id || '')) return json({ error: 'bad_id' }, 400);
@@ -104,6 +135,10 @@ async function api(req, env, url) {
 
   // 小さいファイルはそのまま置く
   if (action === 'obj' && req.method === 'PUT') {
+    const len = Number(req.headers.get('content-length'));
+    const old = await env.BUCKET.head(key); // 上書きなら、元の大きさ分は差し引く
+    const refused = await guard(env, len - (old?.size || 0));
+    if (refused) return refused;
     await env.BUCKET.put(key, req.body, { httpMetadata: { contentType: type } });
     return json({ ok: true });
   }
@@ -112,6 +147,9 @@ async function api(req, env, url) {
   if (action === 'mpu') {
     const uploadId = url.searchParams.get('uploadId');
     if (req.method === 'POST' && url.searchParams.get('step') === 'create') {
+      // これから送る動画の大きさを先に聞き、上限を超えるなら始めさせない
+      const refused = await guard(env, Number(url.searchParams.get('size')));
+      if (refused) return refused;
       const up = await env.BUCKET.createMultipartUpload(key, { httpMetadata: { contentType: type } });
       return json({ uploadId: up.uploadId });
     }
@@ -120,6 +158,9 @@ async function api(req, env, url) {
     if (req.method === 'PUT') {
       const n = Number(url.searchParams.get('part'));
       if (!Number.isInteger(n) || n < 1 || n > 10000) return json({ error: 'bad_part' }, 400);
+      // 送りかけの分割は一覧に出ないので、念のためかけらごとにも確かめる
+      const refused = await guard(env, Number(req.headers.get('content-length')));
+      if (refused) return refused;
       try {
         const part = await up.uploadPart(n, req.body);
         return json(part);

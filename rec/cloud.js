@@ -1,8 +1,19 @@
 // クラウド保存（Cloudflare R2 + Worker）。共有リンクもここから作る
-import { extFor } from './util.js';
+import { extFor, fmtSize } from './util.js';
 
 const KEY = 'onetake.cloud';
 export const FREE_BYTES = 10 * 1000 ** 3; // R2 の無料枠 10GB
+
+// 上限で断られたときの説明
+function overLimit(body = {}) {
+  const left = Math.max(0, (body.limit || 0) - (body.used || 0));
+  const e = new Error(
+    `クラウドの空きが足りないので送りませんでした（使用中 ${fmtSize(body.used || 0)} / 上限 ${fmtSize(body.limit || 0)}、残り ${fmtSize(left)}${body.size ? `、この動画 ${fmtSize(body.size)}` : ''}）。課金されないよう上限で止めています。いらない動画を「クラウドからも消す」で消すと送れます`,
+  );
+  e.status = 507;
+  e.overLimit = true;
+  return e;
+}
 const PART = 32 * 1024 * 1024; // 分割アップロードの1かけら（最後以外は同じ大きさにする決まり）
 
 export function getConfig() {
@@ -47,6 +58,7 @@ async function apiError(res) {
   let body = {};
   try { body = await res.json(); } catch {}
   if (res.status === 401) return new Error('合言葉が違います。Worker の UPLOAD_TOKEN と同じものを入れてください');
+  if (res.status === 507) return overLimit(body);
   if (body.error === 'no_bucket') return new Error('Worker に R2 バケットが結び付けられていません（設定手順の4）');
   if (body.error === 'no_token') return new Error('Worker に UPLOAD_TOKEN が設定されていません（設定手順の5）');
   const e = new Error(`クラウドとのやりとりに失敗しました（${res.status}${body.message ? ' ' + body.message : ''}）`);
@@ -95,6 +107,10 @@ function send(cfg, method, path, body, type, onProgress) {
     xhr.onload = () => {
       if (xhr.status >= 200 && xhr.status < 300) {
         try { resolve(JSON.parse(xhr.responseText)); } catch { resolve({}); }
+      } else if (xhr.status === 507) {
+        let body = {};
+        try { body = JSON.parse(xhr.responseText); } catch {}
+        reject(overLimit(body));
       } else {
         const err = new Error(xhr.status === 401 ? '合言葉が違います' : `アップロードに失敗しました（${xhr.status}）`);
         err.status = xhr.status;
@@ -111,7 +127,7 @@ async function retry(fn, times = 4) {
     try {
       return await fn();
     } catch (e) {
-      if (i >= times - 1 || e.status === 401 || e.status === 404) throw e;
+      if (i >= times - 1 || e.status === 401 || e.status === 404 || e.status === 507) throw e;
       await new Promise((r) => setTimeout(r, 1500 * 2 ** i));
     }
   }
@@ -136,7 +152,8 @@ export async function uploadVideo(rec, blob, { onProgress, save }) {
   // 分割アップロード（続きからできるように記録しておく）
   let up = rec.upload;
   if (!up || up.size !== total || up.file !== file) {
-    const { uploadId } = await api(cfg, `mpu/${rec.id}/${file}?step=create`, { method: 'POST', headers: { 'Content-Type': type } });
+    if (up?.uploadId) await abortUpload(cfg, rec.id, up); // 古い送りかけは捨てる（容量を使い続けないように）
+    const { uploadId } = await api(cfg, `mpu/${rec.id}/${file}?step=create&size=${total}`, { method: 'POST', headers: { 'Content-Type': type } });
     up = rec.upload = { uploadId, size: total, file, parts: [] };
     await save(rec);
   }
@@ -167,6 +184,13 @@ export async function uploadVideo(rec, blob, { onProgress, save }) {
   try {
     await Promise.all([worker(), worker(), worker()]);
   } catch (e) {
+    if (e.overLimit) {
+      // 上限で止まったら送りかけを捨てて、容量を使わないようにする
+      await abortUpload(cfg, rec.id, up);
+      delete rec.upload;
+      await save(rec);
+      throw e;
+    }
     if (e.status === 404) {
       // 古い途中経過が期限切れ。最初からやり直してもらう
       delete rec.upload;
@@ -183,6 +207,12 @@ export async function uploadVideo(rec, blob, { onProgress, save }) {
   });
   delete rec.upload;
   await save(rec);
+}
+
+async function abortUpload(cfg, id, up) {
+  try {
+    await api(cfg, `mpu/${id}/${up.file}?uploadId=${encodeURIComponent(up.uploadId)}`, { method: 'DELETE' });
+  } catch {}
 }
 
 export async function putThumb(rec) {
