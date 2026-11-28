@@ -9,6 +9,9 @@ export const QUALITY = {
 
 export function pickMime() {
   const list = [
+    // H.264 + AAC の MP4 が、どのアプリ（QuickTime、Windows のフォト、編集ソフト）でも開ける
+    'video/mp4;codecs=avc1,mp4a.40.2',
+    'video/mp4;codecs=avc1.640028,mp4a.40.2',
     'video/mp4;codecs=avc1.42E01F,mp4a.40.2',
     'video/mp4;codecs=avc1,opus',
     'video/mp4',

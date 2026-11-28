@@ -301,6 +301,7 @@ export async function flattenMp4(blob) {
     header: concat([ftypBytes, moovOut, mdatHead]),
     ranges: mdats.map((m) => [m.start, m.end]),
     duration: Math.round((movieDur / mvTimescale) * 1000),
+    codecs: list.map((t) => String.fromCharCode(...t.stsd.slice(20, 24))), // 例: ['avc1', 'mp4a'] / ['avc1', 'Opus']
   };
 }
 

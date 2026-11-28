@@ -77,7 +77,13 @@ async function serve(req, env, id, file, download) {
   h.set('ETag', obj.httpEtag);
   h.set('Accept-Ranges', 'bytes');
   h.set('Cache-Control', file === 'meta.json' ? 'no-cache' : 'public, max-age=86400');
-  if (download) h.set('Content-Disposition', `attachment; filename="${id}-${file}"`);
+  if (download) {
+    // ?dl=<ファイル名> ならその名前で保存させる（日本語のタイトルも使えるように filename* も付ける）
+    const ext = file.split('.').pop();
+    let name = download === '1' ? `${id}.${ext}` : download.replace(/[\\/:*?"<>|\r\n]+/g, '_').slice(0, 100);
+    if (!name.toLowerCase().endsWith(`.${ext}`)) name += `.${ext}`;
+    h.set('Content-Disposition', `attachment; filename="${id}.${ext}"; filename*=UTF-8''${encodeURIComponent(name)}`);
+  }
   if (!('body' in obj) || !obj.body) return new Response(null, { status: 304, headers: h });
   let status = 200;
   if (req.headers.get('range') && obj.range) {
@@ -194,7 +200,7 @@ export default {
     const m = url.pathname.match(/^\/v\/([a-z0-9]+)\/([a-z0-9.]+)$/);
     if (m && (req.method === 'GET' || req.method === 'HEAD')) {
       if (!ID.test(m[1]) || !FILE.test(m[2])) return json({ error: 'not_found' }, 404);
-      return serve(req, env, m[1], m[2], url.searchParams.has('dl'));
+      return serve(req, env, m[1], m[2], url.searchParams.has('dl') ? url.searchParams.get('dl') || '1' : null);
     }
 
     if (url.pathname.startsWith('/api/')) {

@@ -56,7 +56,31 @@ export async function videoBlob(rec) {
     if (!parts.length) return null;
     raw = new Blob(parts, { type: rec.mime });
   }
-  return rec.flat ? flatBlob(raw, rec.flat) : raw;
+  if (rec.flat) return flatBlob(raw, rec.flat);
+  // 最初の版で撮った MP4 は、その場で普通の MP4 に組み直す
+  if (/mp4/.test(rec.mime)) {
+    const flat = await flattenMp4(raw).catch(() => null);
+    if (flat) return flatBlob(raw, flat);
+  }
+  return raw;
+}
+
+// 動画の形式を、人が読める言葉にする
+export function formatInfo(rec) {
+  const c = rec.codecs || [];
+  const mp4 = /mp4/.test(rec.mime);
+  const audio = c.includes('mp4a') ? 'AAC' : c.includes('Opus') ? 'Opus' : '';
+  const video = c.includes('avc1') || c.includes('avc3') ? 'H.264' : '';
+  return {
+    label: mp4 ? `MP4${video || audio ? `（${[video, audio].filter(Boolean).join('・')}）` : ''}` : 'WebM',
+    mp4,
+    // Opus 音声の MP4 は、QuickTime や一部の編集ソフトで音が出ないことがある
+    caution: !mp4
+      ? 'このブラウザは MP4 で録画できないため WebM で保存されています。Chrome か Edge を最新版にすると MP4 で録画できます'
+      : audio === 'Opus'
+        ? 'このパソコンの Chrome は音声を AAC で録れないため、音声が Opus になっています。ブラウザや VLC では再生できますが、QuickTime や一部の編集ソフトでは音が出ないことがあります'
+        : '',
+  };
 }
 
 // 録画データを「普通の MP4」に組み直す情報を作って記録に入れる
@@ -68,6 +92,7 @@ export async function finalize(rec) {
     const flat = await flattenMp4(new Blob(parts));
     if (flat) {
       rec.flat = flat;
+      rec.codecs = flat.codecs;
       rec.mime = 'video/mp4';
       if (flat.duration > 0) rec.duration = flat.duration;
     }

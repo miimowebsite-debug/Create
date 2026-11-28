@@ -1,5 +1,5 @@
 import { $, fmtTime, fmtDate, fmtSize, newId, toast, copyText, downloadBlob, safeFilename, extFor, fixDuration } from './util.js';
-import { store, askPersist, videoBlob, finalize, usage } from './store.js';
+import { store, askPersist, videoBlob, finalize, usage, formatInfo } from './store.js';
 import { Recorder, QUALITY, canScreen, canCaption, pickMime } from './recorder.js';
 import { mountPlayer, toSRT, burnIn } from './telop.js';
 import * as cloud from './cloud.js';
@@ -292,6 +292,7 @@ async function syncFromCloud() {
           height: m.height,
           mime: m.mime || 'video/mp4',
           cues: Array.isArray(m.cues) ? m.cues : [],
+          codecs: Array.isArray(m.codecs) ? m.codecs.map(String) : undefined,
           size: m.size || it.size,
           thumb: it.files.includes('thumb.jpg') ? cloud.publicUrl(cloud.getConfig(), it.id, 'thumb.jpg') : null,
           status: 'done',
@@ -754,11 +755,12 @@ async function renderDetail(id) {
         <div id="player"></div>
         <div class="toolbar"><span class="note" id="info"></span></div>
         <div class="toolbar">
-          <button class="btn" id="dl-video" type="button">動画をダウンロード</button>
+          <button class="btn btn-primary" id="dl-video" type="button">ダウンロード</button>
           <button class="btn" id="dl-burn" type="button">テロップ入りで書き出す</button>
           <button class="btn" id="dl-srt" type="button">字幕ファイル（.srt）</button>
           <button class="btn btn-ghost btn-danger" id="delete" type="button">削除</button>
         </div>
+        <p class="note" id="format-note" hidden></p>
         <div class="box" id="burn-box" hidden>
           <h3>テロップ入りの動画を作っています</h3>
           <p class="note">動画と同じ長さの時間がかかります（1時間の動画なら約1時間）。このタブは開いたままにしてください。</p>
@@ -787,7 +789,13 @@ async function renderDetail(id) {
     if (cur?.cloud?.done) syncMeta(id);
   });
   const where = blob ? (r.cloud?.done ? 'この端末とクラウドに保存' : 'この端末に保存') : 'クラウドに保存（この端末にはありません）';
-  $('#info').textContent = `${fmtTime(r.duration)}・${fmtSize(r.size || blob?.size || 0)}・${r.width}×${r.height}・${where}`;
+  const fmt = formatInfo(r);
+  $('#info').textContent = `${fmtTime(r.duration)}・${fmtSize(r.size || blob?.size || 0)}・${r.width}×${r.height}・${fmt.label}・${where}`;
+  $('#dl-video').textContent = fmt.mp4 ? 'MP4でダウンロード' : 'WebMでダウンロード';
+  if (fmt.caution) {
+    $('#format-note').textContent = fmt.caution;
+    $('#format-note').hidden = false;
+  }
 
   const player = mountPlayer($('#player'), {
     src,
@@ -852,8 +860,9 @@ async function renderDetail(id) {
   const base = safeFilename(r.title);
   $('#dl-video').addEventListener('click', () => {
     if (blob) return downloadBlob(blob, `${base}.${extFor(r.mime)}`);
+    // クラウドにしかない動画は、Worker からタイトル名のファイルとして受け取る
     const a = document.createElement('a');
-    a.href = `${remote}?dl=1`;
+    a.href = `${remote}?dl=${encodeURIComponent(`${base}.${extFor(r.mime)}`)}`;
     a.click();
   });
   $('#dl-srt').addEventListener('click', () => {

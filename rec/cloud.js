@@ -92,6 +92,7 @@ export function metaFor(rec) {
     file: `video.${extFor(rec.mime)}`,
     mime: rec.mime,
     size: rec.size,
+    codecs: rec.codecs,
     cues: rec.cues,
   };
 }
