@@ -327,12 +327,12 @@ function renderSetup(p) {
   const cfg = cloud.getConfig();
   panel.innerHTML = `
     <h2>新しく録画</h2>
-    <div class="seg" role="radiogroup" aria-label="録画するもの">
+    <div class="seg" role="radiogroup" aria-label="録画するもの" ${screenOK ? '' : 'hidden'}>
       <input type="radio" name="mode" id="m-both" value="both" ${screenOK ? '' : 'disabled'}><label for="m-both">画面＋カメラ</label>
       <input type="radio" name="mode" id="m-screen" value="screen" ${screenOK ? '' : 'disabled'}><label for="m-screen">画面</label>
       <input type="radio" name="mode" id="m-cam" value="cam"><label for="m-cam">カメラ</label>
     </div>
-    ${screenOK ? '' : '<p class="note">この端末では画面録画ができません（パソコンの Chrome / Edge で使えます）</p>'}
+    ${screenOK ? '' : phoneTip()}
     <label class="switch">
       <span>自動テロップ${canCaption() ? '' : '<small>このブラウザは非対応です（Chrome / Edge で使えます）</small>'}</span>
       <input type="checkbox" id="captions" ${canCaption() ? '' : 'disabled'}>
@@ -376,7 +376,9 @@ function renderSetup(p) {
       </div>
     </details>
     <p class="warn" id="setup-warn" hidden></p>
-    <button class="btn btn-rec" id="start" type="button"><span class="dot"></span>録画開始</button>
+    <button class="btn btn-rec" id="start" type="button"><span class="dot"></span>${screenOK ? '録画開始' : 'カメラで録画開始'}</button>
+    <button class="btn ${screenOK ? 'btn-ghost' : ''}" id="import" type="button">動画を取り込む</button>
+    <input type="file" id="import-file" accept="video/*,.mov,.mp4,.webm" hidden>
     <div class="meter-line" id="cloud-meter"></div>`;
   panel.querySelector(`input[name=mode][value=${p.mode}]`).checked = true;
   panel.querySelector(`input[name=corner][value=${p.corner}]`).checked = true;
@@ -401,6 +403,140 @@ function renderSetup(p) {
   fillDevices(false);
   paintCloudMeter();
   $('#start').addEventListener('click', startRecording);
+  $('#import').addEventListener('click', () => $('#import-file').click());
+  $('#import-file').addEventListener('change', (e) => {
+    const f = e.target.files?.[0];
+    e.target.value = '';
+    if (f) importVideo(f);
+  });
+}
+
+/* ---- スマホの画面録画（OS の「画面収録」で録って取り込む） ---- */
+
+const isIOS = () => /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.maxTouchPoints > 1 && /Mac/.test(navigator.platform));
+const isAndroid = () => /Android/.test(navigator.userAgent);
+
+function phoneTip() {
+  const steps = isIOS()
+    ? `<li>画面の右上から下へスワイプして、コントロールセンターを開く</li>
+       <li>「画面収録」ボタン（●）を<b>長押し</b>して、マイクを<b>オン</b>にしてから「収録を開始」</li>
+       <li>終わったら画面上の赤い表示をタップして停止（写真アプリに保存されます）</li>
+       <li>下の「動画を取り込む」から、その動画を選ぶ</li>`
+    : isAndroid()
+      ? `<li>画面の上から2回下へスワイプして、クイック設定を開く</li>
+         <li>「スクリーンレコード」を押し、音声を「マイク」にして開始</li>
+         <li>終わったら通知の「停止」を押す（ギャラリーに保存されます）</li>
+         <li>下の「動画を取り込む」から、その動画を選ぶ</li>`
+      : `<li>この端末のブラウザは、ここから直接の画面録画に対応していません</li>
+         <li>端末の画面収録機能で録ってから、下の「動画を取り込む」で選んでください</li>
+         <li>パソコンの Chrome / Edge なら、ここから直接画面を録画できます</li>`;
+  return `<div class="phone-tip"><h3>スマホの画面を録るには</h3><ol>${steps}</ol><p class="note">取り込んだ動画も、共有リンク・コメント・ダウンロードが使えます。テロップは自動では付かないので、動画の画面で追加してください。</p></div>`;
+}
+
+// 動画ファイルを取り込んで、録画と同じように扱えるようにする
+async function importVideo(file) {
+  if (rec) return;
+  if (!file.type.startsWith('video/') && !/\.(mp4|mov|m4v|webm)$/i.test(file.name)) return toast('動画ファイルを選んでください', 4000);
+  askPersist();
+  const btn = $('#import');
+  btn.disabled = true;
+  btn.textContent = '取り込んでいます…';
+  try {
+    // .mov（iPhone）は中身が MP4 と同じ仕組みなので、MP4 として扱う
+    const mime = /webm/.test(file.type) || /\.webm$/i.test(file.name) ? 'video/webm' : 'video/mp4';
+    const info = await probeVideo(file);
+    const id = newId();
+    await store.addChunk(id, 0, file);
+    let r = {
+      id,
+      title: file.name.replace(/\.[^.]+$/, '').slice(0, 80) || '取り込んだ動画',
+      createdAt: file.lastModified || Date.now(),
+      status: 'done',
+      local: true,
+      imported: true,
+      mime,
+      width: info.width,
+      height: info.height,
+      duration: info.duration,
+      cues: [],
+      thumb: info.thumb,
+      size: file.size,
+      hevc: await looksHevc(file),
+    };
+    r = await finalize(r); // 細切れ MP4 なら普通の MP4 に組み直す（普通の MP4 はそのまま）
+    await store.put(r);
+    location.hash = `v=${id}`;
+    if (cloud.getConfig()?.auto) startUpload(id);
+  } catch (e) {
+    toast(e.message || '動画を取り込めませんでした', 5000);
+  } finally {
+    if (document.body.contains(btn)) {
+      btn.disabled = false;
+      btn.textContent = '動画を取り込む';
+    }
+  }
+}
+
+// 動画の長さ・大きさ・サムネイルを調べる
+function probeVideo(file) {
+  return new Promise((resolve, reject) => {
+    const v = document.createElement('video');
+    v.muted = true;
+    v.playsInline = true;
+    v.preload = 'auto';
+    const url = URL.createObjectURL(file);
+    const done = (out, err) => {
+      URL.revokeObjectURL(url);
+      err ? reject(err) : resolve(out);
+    };
+    let duration = 0;
+    let finished = false;
+    const finish = (out, err) => {
+      if (finished) return;
+      finished = true;
+      done(out, err);
+    };
+    v.onerror = () => finish(null, new Error('この動画は、このブラウザでは読み込めませんでした'));
+    v.onloadedmetadata = () => {
+      duration = isFinite(v.duration) ? v.duration : 0;
+      v.currentTime = Math.min(1, duration / 3 || 0.1);
+      // スマホのブラウザでは場面の移動が終わらないことがあるので、待ちすぎずに進む
+      setTimeout(() => finish({ width: v.videoWidth || 0, height: v.videoHeight || 0, duration: Math.round(duration * 1000), thumb: null }), 5000);
+    };
+    v.onseeked = () => {
+      const w = v.videoWidth, h = v.videoHeight;
+      let thumb = null;
+      try {
+        if (w && h) {
+          const c = document.createElement('canvas');
+          c.width = 480;
+          c.height = Math.round((480 * h) / w);
+          c.getContext('2d').drawImage(v, 0, 0, c.width, c.height);
+          thumb = c.toDataURL('image/jpeg', 0.78);
+        }
+      } catch {}
+      finish({ width: w || 0, height: h || 0, duration: Math.round(duration * 1000), thumb });
+    };
+    v.src = url;
+  });
+}
+
+// iPhone のカメラ動画などに多い HEVC（H.265）かどうか。見る人の環境によっては再生できない
+async function looksHevc(file) {
+  const scan = async (start, end) => {
+    const buf = new Uint8Array(await file.slice(start, end).arrayBuffer());
+    for (let i = 0; i + 4 <= buf.length; i++) {
+      if (buf[i] === 0x68 && buf[i + 1] === 0x76 && buf[i + 2] === 0x63 && buf[i + 3] === 0x31) return true; // hvc1
+      if (buf[i] === 0x68 && buf[i + 1] === 0x65 && buf[i + 2] === 0x76 && buf[i + 3] === 0x31) return true; // hev1
+    }
+    return false;
+  };
+  try {
+    const n = 4 * 1024 * 1024;
+    return (await scan(0, Math.min(file.size, n))) || (file.size > n && (await scan(Math.max(0, file.size - n), file.size)));
+  } catch {
+    return false;
+  }
 }
 
 // たたんだ詳細設定の横に、今の設定を短く出す
@@ -804,7 +940,7 @@ async function renderDetail(id) {
   });
   const where = blob ? (r.cloud?.done ? 'この端末とクラウドに保存' : 'この端末に保存') : 'クラウドに保存（この端末にはありません）';
   const fmt = formatInfo(r);
-  $('#info').textContent = `${fmtTime(r.duration)}・${fmtSize(r.size || blob?.size || 0)}・${r.width}×${r.height}・${fmt.label}・${where}`;
+  $('#info').textContent = `${fmtTime(r.duration)}・${fmtSize(r.size || blob?.size || 0)}・${r.width ? `${r.width}×${r.height}・` : ""}${fmt.label}・${where}`;
   $('#dl-video').textContent = fmt.mp4 ? 'MP4でダウンロード' : 'WebMでダウンロード';
   if (fmt.caution) {
     $('#format-note').textContent = fmt.caution;
