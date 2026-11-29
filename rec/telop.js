@@ -1,9 +1,11 @@
 // テロップ（字幕）: プレーヤーへの重ね表示、SRT 書き出し、テロップ焼き込み書き出し
 import { workerTicker } from './util.js';
 
+// 表示時間が重なっているときは、あとから始まるテロップを優先する
 export function cueAt(cues, ms) {
-  for (const c of cues) if (ms >= c.start && ms <= c.end) return c;
-  return null;
+  let hit = null;
+  for (const c of cues) if (ms >= c.start && ms <= c.end && (!hit || c.start >= hit.start)) hit = c;
+  return hit;
 }
 
 // 長いフレーズは読みやすい長さに区切り、時間を文字数で按分する
