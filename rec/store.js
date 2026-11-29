@@ -87,6 +87,12 @@ export async function videoBlob(rec) {
 // 動画の形式を、人が読める言葉にする
 export function formatInfo(rec) {
   const c = rec.codecs || [];
+  if (rec.hevc)
+    return {
+      label: 'MP4（HEVC）',
+      mp4: true,
+      caution: 'この動画は HEVC（H.265）形式です。iPhone や Mac では再生できますが、見る人のパソコン（Windows の Chrome など）では再生できないことがあります。iPhone の「設定 → カメラ → フォーマット」で「互換性優先」にすると、どこでも再生できる形式で録れます',
+    };
   const mp4 = /mp4/.test(rec.mime);
   const audio = c.includes('mp4a') ? 'AAC' : c.includes('Opus') ? 'Opus' : '';
   const video = c.includes('avc1') || c.includes('avc3') ? 'H.264' : '';
