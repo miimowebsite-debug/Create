@@ -1177,4 +1177,21 @@ function route() {
   window.scrollTo(0, 0);
 }
 window.addEventListener('hashchange', route);
-recoverInterrupted().finally(route);
+// 設定用リンク（#setup=...）で開いたら、クラウドの設定を自動で入れる。
+// リンクには合言葉が入っているので、読み取ったらすぐにアドレスから消す。
+async function applySetupLink() {
+  const m = location.hash.match(/^#setup=([A-Za-z0-9_-]+)$/);
+  if (!m) return;
+  history.replaceState(null, '', location.pathname + location.search);
+  try {
+    const json = new TextDecoder().decode(Uint8Array.from(atob(m[1].replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0)));
+    const { url, token, author } = JSON.parse(json);
+    const cfg = cloud.setConfig({ url, token, auto: true, author: author || cloud.getConfig()?.author || '' });
+    await cloud.ping(cfg);
+    toast('クラウドの設定が完了しました', 4000);
+  } catch (e) {
+    toast(`設定用リンクを読み込めませんでした（${e.message || e}）`, 6000);
+  }
+}
+
+applySetupLink().finally(() => recoverInterrupted().finally(route));
