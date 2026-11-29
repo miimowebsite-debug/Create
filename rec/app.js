@@ -337,6 +337,23 @@ function renderSetup(p) {
       <span>自動テロップ${canCaption() ? '' : '<small>このブラウザは非対応です（Chrome / Edge で使えます）</small>'}</span>
       <input type="checkbox" id="captions" ${canCaption() ? '' : 'disabled'}>
     </label>
+    <div class="field" id="cam-field">
+      <span class="field-label">カメラ</span>
+      <div class="cam-row">
+        <select id="cam-select" class="select" aria-label="使うカメラ"></select>
+        <button class="btn btn-sm" type="button" id="pick-camera">カメラを選ぶ</button>
+      </div>
+      <label class="check"><input type="checkbox" id="mirror">左右反転</label>
+      <details class="hint">
+        <summary>iPhone などのスマホをカメラにするには</summary>
+        <ul>
+          <li><b>Mac ＋ iPhone</b>：連係カメラ。iPhone の「設定 → 一般 → AirPlay と連係 → 連係カメラ」をオン。Mac と同じ Apple ID、Wi-Fi と Bluetooth をオンにして、iPhone をロックした状態で Mac の近くに立てて置く（USB ケーブルでつなぐとより確実）</li>
+          <li><b>Windows 11 ＋ Android</b>：設定 → Bluetooth とデバイス → モバイル デバイス →「接続済みカメラ」</li>
+          <li><b>そのほか</b>：Camo、DroidCam、Iriun などのアプリ</li>
+        </ul>
+        <p class="note">つないだら「カメラを選ぶ」を押すと一覧に出ます。</p>
+      </details>
+    </div>
     <details class="more" id="more">
       <summary><span>詳細設定</span><span class="more-sum" id="more-sum"></span></summary>
       <div class="more-body">
@@ -346,19 +363,6 @@ function renderSetup(p) {
             <input type="radio" name="corner" id="c-left" value="left"><label for="c-left">左下</label>
             <input type="radio" name="corner" id="c-right" value="right"><label for="c-right">右下</label>
           </div>
-        </div>
-        <div class="field" id="cam-field">
-          <span class="field-label">カメラ</span>
-          <select id="cam-select" class="select" aria-label="使うカメラ"></select>
-          <label class="check"><input type="checkbox" id="mirror">左右反転</label>
-          <details class="hint">
-            <summary>スマホをカメラにするには</summary>
-            <ul>
-              <li><b>Mac ＋ iPhone</b>：連係カメラ（同じ Apple ID・Wi-Fi と Bluetooth オン・近くに置く）</li>
-              <li><b>Windows 11 ＋ Android</b>：設定 → Bluetooth とデバイス → モバイル デバイス →「接続済みカメラ」</li>
-              <li><b>そのほか</b>：Camo、DroidCam、Iriun などのアプリ</li>
-            </ul>
-          </details>
         </div>
         <div class="field">
           <span class="field-label">マイク</span>
@@ -400,6 +404,13 @@ function renderSetup(p) {
     if (['cam-select', 'mirror'].includes(e.target.id) || e.target.name === 'mode') startPreview();
   });
   $('#list-devices').addEventListener('click', () => fillDevices(true));
+  $('#pick-camera').addEventListener('click', async () => {
+    await fillDevices(true);
+    const sel = $('#cam-select');
+    const n = sel.options.length - 1;
+    toast(n > 1 ? `カメラが ${n} 台見つかりました。一覧から選んでください` : 'カメラは1台だけ見つかりました。スマホをつないだら、もう一度押してください', 4500);
+    sel.focus();
+  });
   fillDevices(false);
   paintCloudMeter();
   $('#start').addEventListener('click', startRecording);
@@ -545,7 +556,7 @@ function paintMore() {
   if (!sum) return;
   const s = readSetup();
   const cam = $('#cam-select')?.selectedOptions[0];
-  sum.textContent = [s.mode !== 'screen' && cam?.value ? cam.textContent : '', s.quality === 'saver' ? '節約' : '標準'].filter(Boolean).join('・');
+  sum.textContent = s.quality === 'saver' ? '節約' : '標準';
 }
 
 function readSetup() {
@@ -587,9 +598,11 @@ async function fillDevices(ask) {
     list.forEach((d, i) => sel.append(new Option(d.label || `${kind === 'videoinput' ? 'カメラ' : 'マイク'} ${i + 1}`, d.deviceId)));
     sel.value = list.some((d) => d.deviceId === saved) ? saved : '';
   };
-  fill(camSel, 'videoinput', p.camId, '既定のカメラ（名前を見るには下のボタン）');
+  fill(camSel, 'videoinput', p.camId, '既定のカメラ（ほかのカメラは「カメラを選ぶ」で表示）');
   fill(micSel, 'audioinput', p.micId, '既定のマイク');
-  $('#list-devices').textContent = named ? '一覧を更新' : 'カメラとマイクの名前を表示する';
+  $('#list-devices').textContent = named ? '一覧を更新' : 'マイクの名前を表示する';
+  const pick = $('#pick-camera');
+  if (pick) pick.textContent = named ? '一覧を更新' : 'カメラを選ぶ';
   paintMore();
   if (named) startPreview();
 }
