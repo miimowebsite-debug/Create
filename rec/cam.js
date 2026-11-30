@@ -22,7 +22,7 @@ function setStatus(text, badge, ok = false) {
 
 async function openCamera() {
   const s = await navigator.mediaDevices.getUserMedia({
-    video: { facingMode: facing, width: { ideal: 1920 }, height: { ideal: 1080 }, frameRate: { ideal: 30 } },
+    video: { facingMode: facing, width: { ideal: 1920 }, height: { ideal: 1080 }, aspectRatio: { ideal: 16 / 9 }, frameRate: { ideal: 30 } },
     audio: false,
   });
   stream?.getTracks().forEach((t) => t.stop());
