@@ -1,3 +1,4 @@
+import { APP, k } from './config.js';
 // 視聴ページ: ?w=<Worker のホスト>&v=<動画ID> から動画・テロップ・コメントを読み込む
 import { $, fmtTime, fmtDate, fixDuration, toast, copyText } from './util.js';
 import { mountPlayer } from './telop.js';
@@ -14,9 +15,9 @@ const base = `${origin}/v/${id}`;
 const cfg = getConfig();
 const ownerToken = cfg && new URL(cfg.url).host === host ? cfg.token : null;
 
-const NAME_KEY = 'onetake.viewerName';
-const KEY_KEY = 'onetake.viewerKey';
-const MINE_KEY = 'onetake.myComments';
+const NAME_KEY = k('viewerName');
+const KEY_KEY = k('viewerKey');
+const MINE_KEY = k('myComments');
 const ls = {
   get(k, d) { try { return localStorage.getItem(k) ?? d; } catch { return d; } },
   set(k, v) { try { localStorage.setItem(k, v); } catch {} },
@@ -132,7 +133,7 @@ async function main() {
         </div>
       </aside>
     </div>
-    <footer class="watch-foot"><span class="dot"></span>One Take</footer>`;
+    <footer class="watch-foot"><span class="dot"></span>${APP.name}</footer>`;
 
   $('#w-title').textContent = title;
   const byline = $('#byline');

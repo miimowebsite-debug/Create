@@ -1,0 +1,119 @@
+<!doctype html>
+<!-- このファイルは rec/tools/make-biz.py で作っています。直接は直さないでください -->
+<html lang="ja" class="biz">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <title>One Take Business</title>
+    <meta name="description" content="画面とカメラを録画して、自動テロップつきでリンク共有できる無料ツール">
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect x='6' y='6' width='20' height='20' rx='5' fill='%231F3A66'/%3E%3C/svg%3E">
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Noto+Sans+JP:wght@400;500;700;900&display=swap">
+    <link rel="stylesheet" href="../style.css">
+    <link rel="stylesheet" href="../biz.css">
+    <script type="module" src="../app.js"></script>
+  </head>
+  <body>
+    <header class="wrap top">
+      <a class="brand" href="./"><span class="brand-mark" aria-hidden="true"></span>One Take <span class="brand-tag">Business</span></a>
+      <button class="btn btn-ghost btn-sm" id="open-settings" type="button">クラウドの設定</button>
+    </header>
+
+    <main class="wrap" id="view"></main>
+
+    <dialog id="settings">
+      <form class="dlg" method="dialog" id="settings-form">
+        <h2>クラウドの設定</h2>
+        <p class="note">動画の保存と共有リンクに、Cloudflare の無料枠を使います。最初に一度だけ設定してください（15分ほど）。</p>
+
+        <details class="steps">
+          <summary>設定のしかた</summary>
+          <ol>
+            <li><a href="https://dash.cloudflare.com/sign-up" target="_blank" rel="noopener">Cloudflare</a> で無料アカウントを作る</li>
+            <li><b>R2 Object Storage</b> を有効にして、<code>onetake</code> という名前のバケットを作る（カード登録が必要ですが、下の仕組みで請求は起きません）</li>
+            <li><b>Storage &amp; Databases → D1</b> で、<code>onetake</code> という名前のデータベースを作る（回数を数える帳簿です）</li>
+            <li><b>Workers &amp; Pages → Create → Start with Hello World</b> で <code>onetake</code> を作って Deploy。<b>Edit code</b> の中身を全部消し、
+              <button class="btn btn-sm" type="button" id="copy-worker">コードをコピー</button> したものを貼って Deploy</li>
+            <li>その Worker の <b>Settings → Bindings</b> で2つ追加：R2 bucket（名前 <code>BUCKET</code>）と D1 database（名前 <code>DB</code>）</li>
+            <li><b>Settings → Variables and Secrets</b> で Secret <code>UPLOAD_TOKEN</code> を追加し、下の「作る」でできた合言葉を貼って Deploy</li>
+            <li>Worker の URL を下に貼って「保存」</li>
+          </ol>
+        </details>
+
+        <label class="field"><span class="field-label">Worker の URL</span>
+          <input type="url" id="cfg-url" placeholder="https://onetake.xxxx.workers.dev" autocomplete="off"></label>
+        <div class="field"><span class="field-label">合言葉（UPLOAD_TOKEN）</span>
+          <div class="share-url"><input type="text" id="cfg-token" autocomplete="off" aria-label="合言葉"><button class="btn btn-sm" type="button" id="make-token">作る</button></div></div>
+        <label class="field"><span class="field-label">共有ページに出す名前（なくても可）</span>
+          <input type="text" id="cfg-author" maxlength="30" autocomplete="off" placeholder="例: 山田"></label>
+        <label class="switch"><span>撮り終わったら自動でクラウドに保存</span><input type="checkbox" id="cfg-auto" checked></label>
+
+        <div class="yt-settings">
+          <h3>YouTube に保管（任意）</h3>
+          <p class="note">動画を非公開で YouTube に移して、クラウドの空きを作れます。Google の設定が一度だけ必要です（5分ほど）。</p>
+          <details class="steps yt-steps">
+            <summary>Google の設定のしかた</summary>
+            <ol>
+              <li><a href="https://console.cloud.google.com/projectcreate" target="_blank" rel="noopener">Google Cloud</a> を開き、YouTube を使っている Google アカウントでログインして、名前 <code>onetake</code> でプロジェクトを作る</li>
+              <li><a href="https://console.cloud.google.com/apis/library/youtube.googleapis.com" target="_blank" rel="noopener">YouTube Data API v3</a> を開いて「有効にする」</li>
+              <li><a href="https://console.cloud.google.com/auth/overview" target="_blank" rel="noopener">Google Auth Platform</a> で「開始」を押し、アプリ名 <code>One Take</code>、サポートメールに自分のアドレス、対象は「外部」を選んで作成</li>
+              <li>同じ画面の「対象」→「テストユーザー」→「ユーザーを追加」で、自分の Gmail アドレスを追加</li>
+              <li>「クライアント」→「クライアントを作成」で、種類「ウェブ アプリケーション」を選び、「承認済みの JavaScript 生成元」に <code>https://miimowebsite-debug.github.io</code> を入れて作成</li>
+              <li>表示された「クライアント ID」をコピーして、下に貼って「保存」</li>
+            </ol>
+          </details>
+          <label class="field"><span class="field-label">YouTube のクライアント ID</span>
+            <input type="text" id="cfg-yt" autocomplete="off" placeholder="xxxxxxxx.apps.googleusercontent.com"></label>
+        </div>
+
+        <div class="safety">
+          <h3>料金がかからない仕組み</h3>
+          <ul>
+            <li>保存量は 9GB まで（無料枠 10GB）</li>
+            <li>書き込みは月 90万回まで（無料枠 100万回）</li>
+            <li>読み込み・再生は月 900万回まで（無料枠 1000万回）</li>
+            <li>上限に近づいたら Worker が止めます。帳簿が使えないときも止めます</li>
+          </ul>
+          <p class="note">Workers・D1 は Free プランのまま使ってください（有料プランにしなければ、上限で止まるだけで請求されません）。</p>
+        </div>
+
+        <p class="warn" id="cfg-error" hidden></p>
+        <div class="dlg-actions">
+          <button class="btn btn-ghost btn-danger" type="button" id="cfg-clear">設定を消す</button>
+          <span class="spacer"></span>
+          <button class="btn btn-ghost" value="cancel" type="submit" formnovalidate>閉じる</button>
+          <button class="btn btn-primary" type="button" id="cfg-save">保存</button>
+        </div>
+      </form>
+    </dialog>
+
+    <dialog id="phone-dialog">
+      <form class="dlg" method="dialog">
+        <h2>スマホをカメラにする</h2>
+        <ol class="phone-steps">
+          <li>スマホとこのパソコンを、<b>同じ Wi-Fi</b> につなぐ</li>
+          <li>スマホのカメラで下の QR コードを読み取り、出てきたリンクを開く</li>
+          <li>カメラの使用を「許可」して、スマホを立てて置く</li>
+        </ol>
+        <div class="phone-qr" id="phone-qr" aria-label="QRコード"></div>
+        <p class="note" id="phone-status"></p>
+        <div class="share-url"><input readonly id="phone-link" aria-label="スマホで開くリンク"><button class="btn btn-sm" type="button" id="phone-copy">コピー</button></div>
+        <p class="note">QR が読めないときは、このリンクを LINE やメールでスマホに送って開いてください。</p>
+        <div class="dlg-actions">
+          <button class="btn btn-ghost" type="button" id="phone-retry">作り直す</button>
+          <span class="spacer"></span>
+          <button class="btn" value="cancel">閉じる</button>
+        </div>
+      </form>
+    </dialog>
+
+    <dialog id="confirm">
+      <form class="dlg" method="dialog">
+        <h2 id="confirm-title"></h2>
+        <p id="confirm-body" class="note"></p>
+        <div class="dlg-actions" id="confirm-actions"></div>
+      </form>
+    </dialog>
+  </body>
+</html>

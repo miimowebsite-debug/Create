@@ -1,7 +1,8 @@
+import { k } from './config.js';
 // クラウド保存（Cloudflare R2 + Worker）。共有リンクもここから作る
 import { extFor, fmtSize } from './util.js';
 
-const KEY = 'onetake.cloud';
+const KEY = k('cloud');
 export const FREE_BYTES = 10 * 1000 ** 3; // R2 の無料枠 10GB
 
 // 上限で断られたときの説明
