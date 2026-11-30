@@ -1,6 +1,6 @@
 import { $, fmtTime, fmtDate, fmtSize, newId, toast, copyText, downloadBlob, safeFilename, extFor, fixDuration } from './util.js';
 import { store, askPersist, videoBlob, finalize, usage, formatInfo } from './store.js';
-import { Recorder, QUALITY, canScreen, canCaption, pickMime } from './recorder.js';
+import { Recorder, QUALITY, canScreen, canCaption, pickMime, drawCam } from './recorder.js';
 import { mountPlayer, toSRT, burnIn } from './telop.js';
 import * as cloud from './cloud.js';
 import { flattenMp4, flatBlob } from './remux.js';
@@ -352,6 +352,7 @@ function renderSetup(p) {
       <div class="cam-row">
         <select id="cam-select" class="select" aria-label="使うカメラ"></select>
         <button class="btn btn-sm" type="button" id="pick-camera">カメラを選ぶ</button>
+        <button class="btn btn-sm" type="button" id="rotate-cam" title="映像の向きが合わないときに押す">回転</button>
       </div>
       <label class="check"><input type="checkbox" id="mirror">左右反転</label>
       <details class="hint">
@@ -415,6 +416,17 @@ function renderSetup(p) {
     if (['cam-select', 'mirror'].includes(e.target.id) || e.target.name === 'mode') startPreview();
   });
   $('#list-devices').addEventListener('click', () => fillDevices(true));
+  const paintRotate = () => {
+    const deg = loadPrefs().rotate || 0;
+    $('#rotate-cam').textContent = deg ? `回転 ${deg}°` : '回転';
+  };
+  paintRotate();
+  $('#rotate-cam').addEventListener('click', () => {
+    const prefs = loadPrefs();
+    savePrefs({ ...readSetup(), rotate: ((prefs.rotate || 0) + 90) % 360 });
+    paintRotate();
+    startPreview();
+  });
   $('#pick-camera').addEventListener('click', async () => {
     await fillDevices(true);
     const sel = $('#cam-select');
@@ -580,6 +592,7 @@ function readSetup() {
     camId: $('#cam-select')?.value || '',
     micId: $('#mic-select')?.value || '',
     mirror: $('#mirror')?.checked ?? true,
+    rotate: loadPrefs().rotate || 0,
   };
 }
 
@@ -644,13 +657,29 @@ async function startPreview() {
     if (preview?.token !== token) return fromPhone || stream.getTracks().forEach((t) => t.stop());
     preview.stream = fromPhone ? null : stream;
     const v = document.createElement('video');
-    v.className = 'preview';
     v.muted = true;
     v.playsInline = true;
     v.srcObject = stream;
-    if (s.mode === 'both' && s.mirror) v.style.transform = 'scaleX(-1)';
-    stage.append(v);
     v.play().catch(() => {});
+    // 録画と同じ向き・反転で見せるため、キャンバスに描く
+    const c = document.createElement('canvas');
+    c.className = 'preview';
+    c.width = 1280;
+    c.height = 720;
+    const ctx = c.getContext('2d');
+    const draw = () => {
+      if (preview?.token !== token) return;
+      ctx.fillStyle = '#111';
+      ctx.fillRect(0, 0, c.width, c.height);
+      drawCam(ctx, v, 0, 0, c.width, c.height, {
+        cover: s.mode === 'cam',
+        mirror: s.mode === 'both' && s.mirror,
+        rotate: s.rotate || 0,
+      });
+      preview.raf = requestAnimationFrame(draw);
+    };
+    draw();
+    stage.append(c);
     const label = el(`<span class="preview-label">カメラの確認中（まだ録画していません）</span>`);
     stage.append(label);
     $('#stage-empty').hidden = true;
@@ -659,9 +688,10 @@ async function startPreview() {
   }
 }
 function stopPreview() {
+  if (preview?.raf) cancelAnimationFrame(preview.raf);
   preview?.stream?.getTracks().forEach((t) => t.stop());
   preview = null;
-  document.querySelectorAll('#stage video.preview, #stage .preview-label').forEach((n) => n.remove());
+  document.querySelectorAll('#stage video.preview, #stage canvas.preview, #stage .preview-label').forEach((n) => n.remove());
   const empty = $('#stage-empty');
   if (empty && !rec) empty.hidden = false;
 }
@@ -756,6 +786,7 @@ async function startRecording() {
     camStream: usePhone ? phoneCam.stream : null,
     micId: p.micId,
     mirror: p.mirror,
+    camRotate: p.rotate || 0,
     onTick: (ms) => updateTimer(ms),
     onLive: (t) => setLive(t),
     onWarn: (m) => toast(m, 4000),
@@ -841,6 +872,7 @@ function renderRecBar() {
         <button class="btn" id="pause" type="button" disabled>一時停止</button>
         <button class="btn btn-primary" id="finish" type="button" disabled>完了して保存</button>
         <button class="btn btn-sm wide" id="float" type="button" ${'documentPictureInPicture' in window ? '' : 'hidden'}>小窓で操作する</button>
+        <button class="btn btn-sm btn-ghost wide" id="rec-rotate" type="button" ${rec.mode === 'screen' ? 'hidden' : ''}>カメラの向きを回転</button>
         <button class="btn btn-sm btn-ghost btn-danger wide" id="discard" type="button">やめて破棄</button>
       </div>
       <div class="field" ${rec.captions && canCaption() ? '' : 'hidden'}>
@@ -853,6 +885,11 @@ function renderRecBar() {
   $('#finish').addEventListener('click', finishRecording);
   $('#discard').addEventListener('click', discardRecording);
   $('#float').addEventListener('click', openPip);
+  $('#rec-rotate').addEventListener('click', () => {
+    if (!rec) return;
+    rec.camRotate = ((rec.camRotate || 0) + 90) % 360;
+    savePrefs({ ...loadPrefs(), rotate: rec.camRotate });
+  });
 }
 
 function togglePause() {
