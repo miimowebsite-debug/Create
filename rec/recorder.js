@@ -143,10 +143,10 @@ export class Recorder {
     let sw = base.videoWidth || 1280, sh = base.videoHeight || 720;
     // スマホから届く映像は、つながった直後は小さく始まって徐々にきれいになるので、
     // 最初の大きさではなく、きれいになったときの大きさで録画する
+    // スマホを縦に置いたときも横長（16:9）で録る（縦の映像は真ん中を切り出す）
     if (!this.screenVideo && external) {
-      const landscape = sw >= sh;
-      sw = landscape ? 1920 : 1080;
-      sh = landscape ? 1080 : 1920;
+      sw = 1920;
+      sh = 1080;
     }
     const scale = Math.min(1, q.maxW / sw);
     canvas.width = Math.round((sw * scale) / 2) * 2;
