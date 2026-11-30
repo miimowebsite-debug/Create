@@ -118,7 +118,7 @@ h1, h2, h3 { text-wrap: balance; line-height: 1.45; margin: 0; font-weight: 700;
   position: relative; background: var(--stage); aspect-ratio: 16 / 9; max-width: 100%;
   display: grid; place-items: center; container-type: inline-size; color: #f6ece8;
 }
-.stage canvas, .stage video.preview { width: 100%; height: 100%; object-fit: contain; display: block; }
+.stage canvas, .stage video.preview, .stage canvas.preview { width: 100%; height: 100%; object-fit: contain; display: block; }
 .stage-empty { text-align: center; padding: 28px; display: flex; flex-direction: column; align-items: center; gap: 6px; }
 .stage-dot { width: 12px; height: 12px; border-radius: 50%; background: #e3a9aa; box-shadow: 0 0 0 6px rgba(227, 169, 170, 0.18); margin-bottom: 12px; animation: breathe 2.4s ease-in-out infinite; }
 .stage-title { font-size: 15px; font-weight: 500; }

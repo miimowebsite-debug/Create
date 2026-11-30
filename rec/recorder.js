@@ -76,12 +76,33 @@ class Captioner {
   snapshot() { return [...this.cues].sort((a, b) => a.start - b.start); }
 }
 
+// カメラ映像を、回転（0/90/180/270度）・左右反転して、(dx,dy,dw,dh) の枠いっぱいに描く
+// cover=true ははみ出す分を切り取り、false は全体が入るように縮める
+export function drawCam(ctx, v, dx, dy, dw, dh, { cover = true, mirror = false, rotate = 0 } = {}) {
+  const vw = v.videoWidth, vh = v.videoHeight;
+  if (!vw || !vh) return;
+  const rot = (((rotate || 0) % 360) + 360) % 360;
+  const swap = rot === 90 || rot === 270;
+  const sw = swap ? vh : vw, sh = swap ? vw : vh;
+  const s = cover ? Math.max(dw / sw, dh / sh) : Math.min(dw / sw, dh / sh);
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(dx, dy, dw, dh);
+  ctx.clip();
+  ctx.translate(dx + dw / 2, dy + dh / 2);
+  if (mirror) ctx.scale(-1, 1);
+  ctx.rotate((rot * Math.PI) / 180);
+  ctx.drawImage(v, (-vw * s) / 2, (-vh * s) / 2, vw * s, vh * s);
+  ctx.restore();
+}
+
 export class Recorder {
   // onChunk(seq, blob): 録画データのかけらを受け取って保存する（Promise を返す）
   // camId / micId: 使うカメラ・マイク（空なら既定のもの）。mirror: 丸ワイプを鏡のように左右反転するか
   // camStream: スマホなど外から受け取ったカメラ映像（あれば camId より優先）
-  constructor({ mode, camCorner, captions, quality, camId, micId, mirror = true, camStream = null, onTick, onLive, onWarn, onEnded, onChunk }) {
-    Object.assign(this, { mode, camCorner, captions, quality, camId, micId, mirror, camStream, onTick, onLive, onWarn, onEnded, onChunk });
+  // camRotate: カメラ映像を回す角度（スマホの向きが合わないとき用）
+  constructor({ mode, camCorner, captions, quality, camId, micId, mirror = true, camStream = null, camRotate = 0, onTick, onLive, onWarn, onEnded, onChunk }) {
+    Object.assign(this, { mode, camCorner, captions, quality, camId, micId, mirror, camStream, camRotate, onTick, onLive, onWarn, onEnded, onChunk });
     this.state = 'idle';
     this.elapsedBefore = 0;
     this.segStart = 0;
@@ -167,11 +188,8 @@ export class Recorder {
       ctx.drawImage(this.screenVideo, 0, 0, W, H);
       if (this.camVideo) this.drawBubble(W, H);
     } else if (this.camVideo) {
-      const v = this.camVideo;
       // 全面カメラ: はみ出す分を切り取る（文字が逆にならないよう反転はしない）
-      const s = Math.max(W / v.videoWidth, H / v.videoHeight);
-      const dw = v.videoWidth * s, dh = v.videoHeight * s;
-      ctx.drawImage(v, (W - dw) / 2, (H - dh) / 2, dw, dh);
+      drawCam(ctx, this.camVideo, 0, 0, W, H, { cover: true, rotate: this.camRotate });
     }
     if (!this.thumb && this.state === 'recording' && this.clock() > 800) this.thumb = snapshot(canvas);
     if (this.state === 'recording') this.onTick?.(this.clock());
@@ -183,8 +201,6 @@ export class Recorder {
     const m = Math.round(Math.min(W, H) * 0.035);
     const x = this.camCorner === 'right' ? W - d - m : m;
     const y = H - d - m;
-    const s = Math.max(d / v.videoWidth, d / v.videoHeight);
-    const dw = v.videoWidth * s, dh = v.videoHeight * s;
     ctx.save();
     ctx.beginPath();
     ctx.arc(x + d / 2, y + d / 2, d / 2, 0, Math.PI * 2);
@@ -194,9 +210,7 @@ export class Recorder {
     ctx.fill();
     ctx.shadowColor = 'transparent';
     ctx.clip();
-    ctx.translate(x + d / 2, 0);
-    if (this.mirror) ctx.scale(-1, 1);
-    ctx.drawImage(v, -dw / 2, y + (d - dh) / 2, dw, dh);
+    drawCam(ctx, v, x, y, d, d, { cover: true, mirror: this.mirror, rotate: this.camRotate });
     ctx.restore();
     ctx.beginPath();
     ctx.arc(x + d / 2, y + d / 2, d / 2 - 1.5, 0, Math.PI * 2);
