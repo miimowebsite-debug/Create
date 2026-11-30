@@ -418,3 +418,10 @@ dialog::backdrop { background: rgba(74, 63, 60, 0.35); backdrop-filter: blur(4px
 .badge-yt { align-self: flex-start; font-size: 12px; font-weight: 700; color: var(--accent); background: var(--accent-soft); padding: 2px 12px; border-radius: 999px; }
 
 .cam-tip { margin: 0; font-size: 13.5px; background: var(--accent-soft); border-radius: 14px; padding: 10px 14px; line-height: 1.7; }
+
+/* ---------- 文字起こし ---------- */
+.box-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.transcript-text {
+  width: 100%; min-height: 160px; max-height: 50vh; resize: vertical; border: 1px solid var(--line); border-radius: 14px;
+  padding: 12px 14px; background: var(--bg); font-size: 13.5px; line-height: 1.9; color: var(--fg);
+}
