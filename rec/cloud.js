@@ -96,6 +96,7 @@ export function metaFor(rec) {
     codecs: rec.codecs,
     cues: rec.cues,
     comments: rec.comments !== false, // 見る人がコメントできるか
+    youtube: rec.youtube ? { id: rec.youtube.id, url: rec.youtube.url, studio: rec.youtube.studio } : undefined, // YouTube に移したもの
     author: (getConfig()?.author || '').slice(0, 30), // 共有ページに出す名前
   };
 }

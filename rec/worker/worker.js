@@ -45,6 +45,7 @@ async function ensureSchema(env) {
   await env.DB.batch([
     env.DB.prepare('CREATE TABLE IF NOT EXISTS usage (month TEXT PRIMARY KEY, a INTEGER NOT NULL DEFAULT 0, b INTEGER NOT NULL DEFAULT 0)'),
     env.DB.prepare('CREATE TABLE IF NOT EXISTS reserve (upload_id TEXT PRIMARY KEY, size INTEGER NOT NULL, at INTEGER NOT NULL)'),
+    env.DB.prepare('CREATE TABLE IF NOT EXISTS pair (code TEXT PRIMARY KEY, offer TEXT NOT NULL, answer TEXT, at INTEGER NOT NULL)'),
   ]);
   schemaReady = true;
 }
@@ -187,6 +188,9 @@ async function serve(req, env, id, file, download) {
 async function api(req, env, url) {
   const parts = url.pathname.split('/').filter(Boolean); // ['api', ...]
   const [, action, id, file] = parts;
+
+  // スマホをカメラにする: パソコン側が接続の申し込み（offer）を置き、合言葉の短いコードを受け取る
+  if (action === 'pair') return pairOwner(req, env, id);
 
   if (action === 'ping' && req.method === 'GET')
     return json({ ok: true, used: await usedBytes(env), limit: limitBytes(env), ops: await usageNow(env) });
@@ -359,6 +363,62 @@ async function comments(req, env, id, cid, isOwner) {
   return json({ error: 'not_found' }, 404);
 }
 
+/* ---------- スマホをカメラにする（WebRTC の接続の受け渡し） ----------
+ * 映像そのものはスマホとパソコンの間で直接やりとりし、Worker は接続の手続き（数KBの文字）を
+ * D1 に一時的に置くだけ。R2 は使わないので料金はかからない。15分で期限切れ。
+ */
+const PAIR_TTL = 15 * 60 * 1000;
+const PAIR_CODE = /^[a-z2-9]{8}$/;
+const MAX_SDP = 30000;
+
+function newCode() {
+  const abc = 'abcdefghijkmnpqrstuvwxyz23456789';
+  const a = crypto.getRandomValues(new Uint8Array(8));
+  return Array.from(a, (b) => abc[b % abc.length]).join('');
+}
+
+async function pairOwner(req, env, code) {
+  await ensureSchema(env);
+  if (req.method === 'POST' && !code) {
+    const body = await req.json().catch(() => ({}));
+    const offer = String(body.offer || '');
+    if (!offer || offer.length > MAX_SDP) return json({ error: 'bad_offer' }, 400);
+    await env.DB.prepare('DELETE FROM pair WHERE at < ?1').bind(Date.now() - PAIR_TTL).run();
+    const c = newCode();
+    await env.DB.prepare('INSERT INTO pair (code, offer, at) VALUES (?1, ?2, ?3)').bind(c, offer, Date.now()).run();
+    return json({ code: c, expiresIn: PAIR_TTL });
+  }
+  if (!PAIR_CODE.test(code || '')) return json({ error: 'bad_code' }, 400);
+  if (req.method === 'GET') {
+    const row = await env.DB.prepare('SELECT answer, at FROM pair WHERE code = ?1').bind(code).first();
+    if (!row || row.at < Date.now() - PAIR_TTL) return json({ error: 'expired' }, 404);
+    return json({ answer: row.answer || null });
+  }
+  if (req.method === 'DELETE') {
+    await env.DB.prepare('DELETE FROM pair WHERE code = ?1').bind(code).run();
+    return json({ ok: true });
+  }
+  return json({ error: 'not_found' }, 404);
+}
+
+// スマホ側（合言葉は持たない。コードを知っていることが鍵）
+async function pairPhone(req, env, code) {
+  if (!PAIR_CODE.test(code)) return json({ error: 'bad_code' }, 400);
+  await ensureSchema(env);
+  const row = await env.DB.prepare('SELECT offer, answer, at FROM pair WHERE code = ?1').bind(code).first();
+  if (!row || row.at < Date.now() - PAIR_TTL) return json({ error: 'expired', message: 'このコードは期限切れです。パソコンで新しいQRコードを出してください' }, 404);
+  if (req.method === 'GET') return json({ offer: row.offer, used: !!row.answer });
+  if (req.method === 'POST') {
+    const body = await req.json().catch(() => ({}));
+    const answer = String(body.answer || '');
+    if (!answer || answer.length > MAX_SDP) return json({ error: 'bad_answer' }, 400);
+    const res = await env.DB.prepare('UPDATE pair SET answer = ?2 WHERE code = ?1 AND answer IS NULL').bind(code, answer).run();
+    if (!res.meta?.changes) return json({ error: 'used', message: 'このコードはもう使われています。パソコンで新しいQRコードを出してください' }, 409);
+    return json({ ok: true });
+  }
+  return json({ error: 'not_found' }, 404);
+}
+
 const BUDGET_MESSAGE = {
   over_ops: '今月の無料枠に近づいたため、来月1日（日本時間 午前9時）まで止めています。料金はかかりません',
   no_db: 'Worker に D1 データベースが DB という名前で結び付けられていません（設定手順の5）。安全のため止めています',
@@ -382,6 +442,12 @@ export default {
 
 async function route(req, env) {
     const url = new URL(req.url);
+
+    const pm = url.pathname.match(/^\/p\/([a-z0-9]+)$/);
+    if (pm) {
+      if (!env.DB) throw new BudgetError('no_db');
+      return pairPhone(req, env, pm[1]);
+    }
 
     const cm = url.pathname.match(/^\/v\/([a-z0-9]+)\/comments(?:\/([a-z0-9-]+))?$/);
     if (cm && ID.test(cm[1])) {
