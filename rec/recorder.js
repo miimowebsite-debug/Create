@@ -79,8 +79,9 @@ class Captioner {
 export class Recorder {
   // onChunk(seq, blob): 録画データのかけらを受け取って保存する（Promise を返す）
   // camId / micId: 使うカメラ・マイク（空なら既定のもの）。mirror: 丸ワイプを鏡のように左右反転するか
-  constructor({ mode, camCorner, captions, quality, camId, micId, mirror = true, onTick, onLive, onWarn, onEnded, onChunk }) {
-    Object.assign(this, { mode, camCorner, captions, quality, camId, micId, mirror, onTick, onLive, onWarn, onEnded, onChunk });
+  // camStream: スマホなど外から受け取ったカメラ映像（あれば camId より優先）
+  constructor({ mode, camCorner, captions, quality, camId, micId, mirror = true, camStream = null, onTick, onLive, onWarn, onEnded, onChunk }) {
+    Object.assign(this, { mode, camCorner, captions, quality, camId, micId, mirror, camStream, onTick, onLive, onWarn, onEnded, onChunk });
     this.state = 'idle';
     this.elapsedBefore = 0;
     this.segStart = 0;
@@ -93,6 +94,7 @@ export class Recorder {
   async prepare(canvas) {
     const wantScreen = this.mode !== 'cam';
     const wantCam = this.mode !== 'screen';
+    const external = wantCam && this.camStream?.getVideoTracks().length ? this.camStream : null;
     if (wantScreen) {
       this.screen = await navigator.mediaDevices.getDisplayMedia({
         video: { frameRate: 30, width: { ideal: 1920 }, height: { ideal: 1080 } },
@@ -103,7 +105,7 @@ export class Recorder {
       this.streams.push(this.screen);
       this.screen.getVideoTracks()[0].addEventListener('ended', () => this.onEnded?.());
     }
-    const video = wantCam
+    const video = wantCam && !external
       ? { width: { ideal: 1920 }, height: { ideal: 1080 }, ...(this.camId ? { deviceId: { exact: this.camId } } : { facingMode: 'user' }) }
       : false;
     const audio = { echoCancellation: true, noiseSuppression: true, autoGainControl: true, ...(this.micId ? { deviceId: { exact: this.micId } } : {}) };
@@ -114,7 +116,7 @@ export class Recorder {
         // 選んだカメラ・マイクが外れているときは、既定のものでやり直す
         if (!(this.camId || this.micId) || !['OverconstrainedError', 'NotFoundError', 'NotReadableError'].includes(err?.name)) throw err;
         this.user = await navigator.mediaDevices.getUserMedia({
-          video: wantCam ? { width: { ideal: 1920 }, height: { ideal: 1080 }, facingMode: 'user' } : false,
+          video: wantCam && !external ? { width: { ideal: 1920 }, height: { ideal: 1080 }, facingMode: 'user' } : false,
           audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
         });
         this.onWarn?.('選んだカメラかマイクが見つからなかったので、パソコンのものを使います');
@@ -126,10 +128,11 @@ export class Recorder {
     }
 
     this.screenVideo = wantScreen ? await videoOf(this.screen) : null;
-    this.camVideo = this.user?.getVideoTracks().length ? await videoOf(new MediaStream(this.user.getVideoTracks())) : null;
+    const camTrack = external ? external.getVideoTracks()[0] : this.user?.getVideoTracks()[0];
+    this.camVideo = camTrack ? await videoOf(new MediaStream([camTrack])) : null;
     if (this.mode === 'cam' && !this.camVideo) throw new Error('カメラが見つかりません');
     // 録画中にカメラ（スマホなど）が外れたら、丸ワイプを消して知らせる
-    this.user?.getVideoTracks()[0]?.addEventListener('ended', () => {
+    camTrack?.addEventListener('ended', () => {
       if (this.state === 'idle') return;
       if (this.mode === 'both') this.camVideo = null;
       this.onWarn?.('カメラが切れました。つなぎ直したら、一度「完了」して撮り直してください');
@@ -137,7 +140,14 @@ export class Recorder {
 
     const q = QUALITY[this.quality];
     const base = this.screenVideo || this.camVideo;
-    const sw = base.videoWidth || 1280, sh = base.videoHeight || 720;
+    let sw = base.videoWidth || 1280, sh = base.videoHeight || 720;
+    // スマホから届く映像は、つながった直後は小さく始まって徐々にきれいになるので、
+    // 最初の大きさではなく、きれいになったときの大きさで録画する
+    if (!this.screenVideo && external) {
+      const landscape = sw >= sh;
+      sw = landscape ? 1920 : 1080;
+      sh = landscape ? 1080 : 1920;
+    }
     const scale = Math.min(1, q.maxW / sw);
     canvas.width = Math.round((sw * scale) / 2) * 2;
     canvas.height = Math.round((sh * scale) / 2) * 2;

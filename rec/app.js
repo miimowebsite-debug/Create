@@ -4,6 +4,8 @@ import { Recorder, QUALITY, canScreen, canCaption, pickMime } from './recorder.j
 import { mountPlayer, toSRT, burnIn } from './telop.js';
 import * as cloud from './cloud.js';
 import { flattenMp4, flatBlob } from './remux.js';
+import { phoneCam, qrSvg } from './phonecam.js';
+import * as yt from './youtube.js';
 
 const view = $('#view');
 const PREFS = 'onetake.prefs';
@@ -180,10 +182,14 @@ async function renderHome() {
   syncFromCloud();
 }
 
+let libraryRun = 0;
 async function renderLibrary() {
   const grid = $('#library');
   if (!grid) return;
+  // 同時に2回呼ばれても、最後の1回分だけを表示する（重なって2重に並ばないように）
+  const run = ++libraryRun;
   const rows = (await store.all()).filter((r) => r.status === 'done');
+  if (run !== libraryRun) return;
   grid.innerHTML = '';
   if (!rows.length) grid.append(el(`<div class="empty">まだ録画がありません。上の「録画開始」から撮ってみてください。</div>`));
   for (const r of rows) {
@@ -214,6 +220,8 @@ function paintBadge(badge, r) {
   } else if (up?.error || (r.pendingUpload && !r.cloud?.done)) {
     badge.textContent = '送信が止まっています';
     badge.classList.add('badge-warn');
+  } else if (r.youtube) {
+    badge.textContent = 'YouTube に保管済み';
   } else if (r.cloud?.done) {
     badge.textContent = '共有中';
   } else {
@@ -281,9 +289,10 @@ async function syncFromCloud() {
     const localIds = new Set(local.map((r) => r.id));
     let changed = false;
     for (const it of list.items) {
-      if (localIds.has(it.id) || !it.files.includes('meta.json') || !it.files.some((f) => f.startsWith('video.'))) continue;
+      if (localIds.has(it.id) || !it.files.includes('meta.json')) continue;
       try {
         const m = await cloud.fetchMeta(it.id);
+        if (!it.files.some((f) => f.startsWith('video.')) && !m.youtube) continue;
         await store.put({
           id: it.id,
           title: String(m.title || '録画'),
@@ -300,6 +309,7 @@ async function syncFromCloud() {
           local: false,
           cloud: { done: true, at: it.uploaded },
           sharedUrl: cloud.watchUrl(cloud.getConfig(), it.id),
+          ...(m.youtube?.url ? { youtube: { id: String(m.youtube.id || ''), url: String(m.youtube.url), studio: m.youtube.studio ? String(m.youtube.studio) : null } } : {}),
         });
         changed = true;
       } catch {}
@@ -401,6 +411,7 @@ function renderSetup(p) {
     syncCorner();
     savePrefs(readSetup());
     paintCloudMeter();
+    if (e.target.id === 'cam-select' && e.target.value === 'phone' && !phoneCam.live) return openPhoneDialog();
     if (['cam-select', 'mirror'].includes(e.target.id) || e.target.name === 'mode') startPreview();
   });
   $('#list-devices').addEventListener('click', () => fillDevices(true));
@@ -599,6 +610,8 @@ async function fillDevices(ask) {
     sel.value = list.some((d) => d.deviceId === saved) ? saved : '';
   };
   fill(camSel, 'videoinput', p.camId, '既定のカメラ（ほかのカメラは「カメラを選ぶ」で表示）');
+  camSel.append(new Option(phoneCam.live ? 'スマホのカメラ（接続中）' : 'スマホをカメラにする（QRコード）', 'phone'));
+  if (p.camId === 'phone') camSel.value = 'phone';
   fill(micSel, 'audioinput', p.micId, '既定のマイク');
   $('#list-devices').textContent = named ? '一覧を更新' : 'マイクの名前を表示する';
   const pick = $('#pick-camera');
@@ -619,12 +632,17 @@ async function startPreview() {
   if (!stage || rec || s.mode === 'screen') return;
   const token = {};
   preview = { token, stream: null };
+  if (s.camId === 'phone' && !phoneCam.live) return;
   try {
-    const stream = await navigator.mediaDevices.getUserMedia({
-      video: s.camId ? { deviceId: { exact: s.camId } } : { facingMode: 'user' },
-    });
-    if (preview?.token !== token) return stream.getTracks().forEach((t) => t.stop());
-    preview.stream = stream;
+    // スマホのカメラは借りている映像なので、プレビューを閉じても止めない
+    const fromPhone = s.camId === 'phone';
+    const stream = fromPhone
+      ? phoneCam.stream
+      : await navigator.mediaDevices.getUserMedia({
+          video: s.camId ? { deviceId: { exact: s.camId } } : { facingMode: 'user' },
+        });
+    if (preview?.token !== token) return fromPhone || stream.getTracks().forEach((t) => t.stop());
+    preview.stream = fromPhone ? null : stream;
     const v = document.createElement('video');
     v.className = 'preview';
     v.muted = true;
@@ -648,6 +666,72 @@ function stopPreview() {
   if (empty && !rec) empty.hidden = false;
 }
 
+/* ---- スマホをカメラにする（QR コード） ---- */
+
+async function openPhoneDialog() {
+  const d = $('#phone-dialog');
+  const status = $('#phone-status');
+  const qr = $('#phone-qr');
+  const link = $('#phone-link');
+  qr.innerHTML = '';
+  link.value = '';
+  status.textContent = '準備しています…';
+  status.className = 'note';
+  if (!d.open) d.showModal();
+  try {
+    const url = await phoneCam.begin();
+    link.value = url;
+    qr.innerHTML = await qrSvg(url);
+    status.textContent = 'スマホでこの QR コードを読み取ってください（15分まで有効）';
+  } catch (e) {
+    status.textContent = e.message;
+    status.className = 'warn';
+  }
+}
+
+phoneCam.on((state, extra) => {
+  const d = $('#phone-dialog');
+  const status = $('#phone-status');
+  if (state === 'connected') {
+    if (d?.open) d.close('connected');
+    toast('スマホのカメラとつながりました', 4000);
+    const sel = $('#cam-select');
+    if (sel) {
+      const opt = [...sel.options].find((o) => o.value === 'phone');
+      if (opt) opt.textContent = 'スマホのカメラ（接続中）';
+      sel.value = 'phone';
+      savePrefs(readSetup());
+      startPreview();
+    }
+  }
+  if (state === 'unstable' && rec) toast('スマホとの接続が不安定です。同じ Wi-Fi か確かめてください', 4000);
+  if (state === 'closed') {
+    if (d?.open && status) {
+      status.textContent = extra.expired ? 'QR コードの期限が切れました。「作り直す」を押してください' : 'つながりませんでした。スマホとパソコンが同じ Wi-Fi か確かめて、「作り直す」を押してください';
+      status.className = 'warn';
+    } else {
+      toast('スマホのカメラとの接続が切れました', 5000);
+    }
+    const opt = [...($('#cam-select')?.options || [])].find((o) => o.value === 'phone');
+    if (opt) opt.textContent = 'スマホをカメラにする（QRコード）';
+  }
+});
+
+$('#phone-retry').addEventListener('click', openPhoneDialog);
+$('#phone-copy').addEventListener('click', () => copyText($('#phone-link').value, $('#phone-link')));
+$('#phone-dialog').addEventListener('close', () => {
+  // つながらないまま閉じたら、元のカメラに戻す
+  if (!phoneCam.live) {
+    phoneCam.close();
+    const sel = $('#cam-select');
+    if (sel && sel.value === 'phone') {
+      sel.value = '';
+      savePrefs(readSetup());
+      startPreview();
+    }
+  }
+});
+
 /* ================= 録画の流れ ================= */
 
 let releaseLock = null;
@@ -660,13 +744,16 @@ async function startRecording() {
   askPersist();
   const canvas = $('#canvas');
   const id = newId();
+  const usePhone = p.camId === 'phone' && p.mode !== 'screen';
+  if (usePhone && !phoneCam.live) return openPhoneDialog();
   stopPreview();
   rec = new Recorder({
     mode: p.mode,
     camCorner: p.corner,
     captions: p.captions,
     quality: p.quality,
-    camId: p.camId,
+    camId: p.camId === 'phone' ? '' : p.camId,
+    camStream: usePhone ? phoneCam.stream : null,
     micId: p.micId,
     mirror: p.mirror,
     onTick: (ms) => updateTimer(ms),
@@ -900,6 +987,7 @@ async function renderDetail(id) {
     view.innerHTML = `<div class="empty">この録画は見つかりませんでした。<a href="./">一覧へ戻る</a></div>`;
     return;
   }
+  if (r.youtube) return renderYouTubeDetail(r);
   const cfg = cloud.getConfig();
   const blob = r.local !== false ? await videoBlob(r) : null;
   const remote = !blob && r.cloud?.done && cfg ? cloud.publicUrl(cfg, id, `video.${extFor(r.mime)}`) : null;
@@ -933,6 +1021,7 @@ async function renderDetail(id) {
       <aside class="side">
         <div class="box" id="share-box"></div>
         <div class="box" id="comment-box" hidden></div>
+        <div class="box" id="yt-box"></div>
         <div class="box">
           <h3>テロップを直す</h3>
           <p class="note">直すと自動で保存されます。</p>
@@ -1094,6 +1183,100 @@ async function renderDetail(id) {
     if (blob) URL.revokeObjectURL(src);
   };
   paintShare();
+  renderYouTubeBox(r, blob, remote);
+}
+
+/* ---- YouTube に保管（非公開） ---- */
+
+function renderYouTubeBox(r, blob, remote) {
+  const box = $('#yt-box');
+  if (!box) return;
+  const ready = !!yt.getClientId();
+  box.innerHTML = `
+    <h3>YouTube に保管</h3>
+    <p class="note">${ready ? '非公開で YouTube にアップロードし、テロップも字幕として付けます。終わったら、クラウドとこの端末から動画を消して空きを作ります。' : '最初に一度だけ、Google の設定が必要です（5分ほど）。'}</p>
+    <div class="progress" id="yt-progress" hidden><i id="yt-bar"></i></div>
+    <p class="note" id="yt-stage" hidden></p>
+    <button class="btn ${ready ? 'btn-primary' : ''}" id="yt-go" type="button">${ready ? 'YouTube に保管（非公開）' : 'YouTube の設定をする'}</button>`;
+  $('#yt-go').addEventListener('click', async () => {
+    if (!yt.getClientId()) return openSettings(() => renderYouTubeBox(r, blob, remote), true);
+    const btn = $('#yt-go');
+    btn.disabled = true;
+    try {
+      // 先に Google の許可をもらう（ボタンを押した直後でないとポップアップが開かない）
+      await yt.signIn();
+      const ok = await ask(
+        'YouTube に保管しますか？',
+        '非公開でアップロードし、終わったらクラウドとこの端末からこの動画を消します（YouTube からはいつでも見られます）。共有リンクは見られなくなります。',
+        [{ value: 'yes', label: '保管する', kind: 'btn-primary' }],
+      );
+      if (ok !== 'yes') return;
+      $('#yt-progress').hidden = false;
+      const stage = $('#yt-stage');
+      stage.hidden = false;
+      stage.textContent = '動画を準備しています';
+      const data = blob || (await (await fetch(remote)).blob());
+      const res = await yt.uploadPrivate(r, data, {
+        onProgress: (f) => ($('#yt-bar').style.width = `${Math.round(f * 100)}%`),
+        onStage: (s) => (stage.textContent = s),
+      });
+      stage.textContent = 'クラウドとこの端末から消しています';
+      await moveToYouTube(r.id, res);
+      toast(res.captions || !r.cues?.length ? 'YouTube に保管しました（非公開）' : 'YouTube に保管しました。字幕は付けられませんでした', 5000);
+      renderDetail(r.id);
+    } catch (e) {
+      toast(e.message || 'YouTube に保管できませんでした', 6000);
+      if (document.body.contains(btn)) btn.disabled = false;
+    }
+  });
+}
+
+// YouTube に移したあと: クラウドの動画・この端末の動画を消し、YouTube の場所だけ残す
+async function moveToYouTube(id, res) {
+  const cur = await patch(id, { youtube: { id: res.id, url: res.url, studio: res.studio, at: Date.now() } });
+  if (cur.cloud?.done && cloud.getConfig()) {
+    await cloud.removeCloud(id);
+    // 一覧を別の端末でも戻せるように、小さな目印（meta.json）だけ残す
+    await cloud.putMeta(cur).catch(() => {});
+  }
+  await store.delChunks(id);
+  await patch(id, { local: false, blob: undefined, flat: undefined, upload: undefined, pendingUpload: false });
+}
+
+function renderYouTubeDetail(r) {
+  view.innerHTML = `
+    <div class="detail">
+      <div class="detail-main">
+        <a href="./" class="back">← 一覧</a>
+        <h1 class="title-static" id="yt-title"></h1>
+        <div class="yt-card">
+          <div class="thumb"><img alt="" id="yt-thumb"><span class="dur" id="yt-dur"></span></div>
+          <div class="yt-body">
+            <span class="badge-yt">YouTube に保管済み（非公開）</span>
+            <p class="note">この動画は YouTube に移しました。見るときは、YouTube にログインした状態で開いてください。</p>
+            <div class="toolbar">
+              <a class="btn btn-primary" id="yt-open" target="_blank" rel="noopener">YouTube で見る</a>
+              <a class="btn" id="yt-studio" target="_blank" rel="noopener">YouTube Studio で編集</a>
+            </div>
+          </div>
+        </div>
+        <div class="toolbar"><button class="btn btn-ghost btn-danger" id="yt-forget" type="button">一覧から外す</button></div>
+      </div>
+    </div>`;
+  $('#yt-title').textContent = r.title;
+  const img = $('#yt-thumb');
+  if (r.thumb && r.thumb.startsWith('data:')) img.src = r.thumb;
+  else img.remove();
+  $('#yt-dur').textContent = fmtTime(r.duration);
+  $('#yt-open').href = r.youtube.url;
+  $('#yt-studio').href = r.youtube.studio || 'https://studio.youtube.com/';
+  $('#yt-forget').addEventListener('click', async () => {
+    const ok = await ask('一覧から外しますか？', 'YouTube の動画はそのまま残ります。One Take の一覧からだけ外します。', [{ value: 'yes', label: '外す', kind: 'btn-primary' }]);
+    if (ok !== 'yes') return;
+    if (r.cloud?.done && cloud.getConfig()) await cloud.removeCloud(r.id).catch(() => {});
+    await store.del(r.id);
+    location.hash = '';
+  });
 }
 
 async function renderShareBox(id) {
@@ -1257,13 +1440,17 @@ $('#make-token').addEventListener('click', () => {
   copy($('#cfg-token').value, '合言葉を作ってコピーしました。Worker の UPLOAD_TOKEN に貼ってください');
 });
 let afterSettings = null;
-function openSettings(after) {
+function openSettings(after, youtube = false) {
   afterSettings = after || null;
+  const ytSteps = document.querySelector('#settings .yt-steps');
+  if (ytSteps) ytSteps.open = youtube && !yt.getClientId();
+  if (youtube) setTimeout(() => $('#cfg-yt')?.scrollIntoView({ block: 'center' }), 50);
   const cfg = cloud.getConfig();
   $('#cfg-url').value = cfg?.url || '';
   $('#cfg-token').value = cfg?.token || '';
   $('#cfg-auto').checked = cfg ? cfg.auto !== false : true;
   $('#cfg-author').value = cfg?.author || '';
+  $('#cfg-yt').value = yt.getClientId();
   $('#cfg-error').hidden = true;
   document.querySelector('#settings .steps').open = !cfg; // まだのときは手順を開いておく
   $('#settings').showModal();
@@ -1275,6 +1462,11 @@ $('#cfg-save').addEventListener('click', async () => {
     err.textContent = m;
     err.hidden = false;
   };
+  try {
+    yt.setClientId($('#cfg-yt').value);
+  } catch (e) {
+    return show(e.message);
+  }
   const prev = cloud.getConfig();
   let cfg;
   try {

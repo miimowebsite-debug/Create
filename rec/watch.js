@@ -84,6 +84,7 @@ async function main() {
   } catch {
     return fail('この動画は見つかりませんでした。共有が終わったか、削除された可能性があります。');
   }
+  if (meta.youtube) return fail('この動画は公開を終了しました。');
   const file = /^video\.(mp4|webm)$/.test(meta.file) ? meta.file : 'video.mp4';
   const title = String(meta.title || '録画');
   const author = String(meta.author || '').slice(0, 30);

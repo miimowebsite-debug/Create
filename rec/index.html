@@ -47,6 +47,24 @@
           <input type="text" id="cfg-author" maxlength="30" autocomplete="off" placeholder="例: 山田"></label>
         <label class="switch"><span>撮り終わったら自動でクラウドに保存</span><input type="checkbox" id="cfg-auto" checked></label>
 
+        <div class="yt-settings">
+          <h3>YouTube に保管（任意）</h3>
+          <p class="note">動画を非公開で YouTube に移して、クラウドの空きを作れます。Google の設定が一度だけ必要です（5分ほど）。</p>
+          <details class="steps yt-steps">
+            <summary>Google の設定のしかた</summary>
+            <ol>
+              <li><a href="https://console.cloud.google.com/projectcreate" target="_blank" rel="noopener">Google Cloud</a> を開き、YouTube を使っている Google アカウントでログインして、名前 <code>onetake</code> でプロジェクトを作る</li>
+              <li><a href="https://console.cloud.google.com/apis/library/youtube.googleapis.com" target="_blank" rel="noopener">YouTube Data API v3</a> を開いて「有効にする」</li>
+              <li><a href="https://console.cloud.google.com/auth/overview" target="_blank" rel="noopener">Google Auth Platform</a> で「開始」を押し、アプリ名 <code>One Take</code>、サポートメールに自分のアドレス、対象は「外部」を選んで作成</li>
+              <li>同じ画面の「対象」→「テストユーザー」→「ユーザーを追加」で、自分の Gmail アドレスを追加</li>
+              <li>「クライアント」→「クライアントを作成」で、種類「ウェブ アプリケーション」を選び、「承認済みの JavaScript 生成元」に <code>https://miimowebsite-debug.github.io</code> を入れて作成</li>
+              <li>表示された「クライアント ID」をコピーして、下に貼って「保存」</li>
+            </ol>
+          </details>
+          <label class="field"><span class="field-label">YouTube のクライアント ID</span>
+            <input type="text" id="cfg-yt" autocomplete="off" placeholder="xxxxxxxx.apps.googleusercontent.com"></label>
+        </div>
+
         <div class="safety">
           <h3>料金がかからない仕組み</h3>
           <ul>
@@ -64,6 +82,26 @@
           <span class="spacer"></span>
           <button class="btn btn-ghost" value="cancel" type="submit" formnovalidate>閉じる</button>
           <button class="btn btn-primary" type="button" id="cfg-save">保存</button>
+        </div>
+      </form>
+    </dialog>
+
+    <dialog id="phone-dialog">
+      <form class="dlg" method="dialog">
+        <h2>スマホをカメラにする</h2>
+        <ol class="phone-steps">
+          <li>スマホとこのパソコンを、<b>同じ Wi-Fi</b> につなぐ</li>
+          <li>スマホのカメラで下の QR コードを読み取り、出てきたリンクを開く</li>
+          <li>カメラの使用を「許可」して、スマホを立てて置く</li>
+        </ol>
+        <div class="phone-qr" id="phone-qr" aria-label="QRコード"></div>
+        <p class="note" id="phone-status"></p>
+        <div class="share-url"><input readonly id="phone-link" aria-label="スマホで開くリンク"><button class="btn btn-sm" type="button" id="phone-copy">コピー</button></div>
+        <p class="note">QR が読めないときは、このリンクを LINE やメールでスマホに送って開いてください。</p>
+        <div class="dlg-actions">
+          <button class="btn btn-ghost" type="button" id="phone-retry">作り直す</button>
+          <span class="spacer"></span>
+          <button class="btn" value="cancel">閉じる</button>
         </div>
       </form>
     </dialog>
