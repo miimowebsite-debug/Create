@@ -875,11 +875,7 @@ function renderRecBar() {
         <button class="btn btn-sm btn-ghost wide" id="rec-rotate" type="button" ${rec.mode === 'screen' ? 'hidden' : ''}>カメラの向きを回転</button>
         <button class="btn btn-sm btn-ghost btn-danger wide" id="discard" type="button">やめて破棄</button>
       </div>
-      <div class="field" ${rec.captions && canCaption() ? '' : 'hidden'}>
-        <span class="field-label">テロップ</span>
-        <div class="live-caption" id="live"></div>
-      </div>
-      <p class="note">一時停止中は録画されません。「再開」で続きから撮れます。</p>
+      <p class="note">一時停止中は録画されません。「再開」で続きから撮れます。${rec.captions && canCaption() ? '話した言葉は裏で文字にしていて、録り終わったあとに全文を見られます。' : ''}</p>
     </div>`;
   $('#pause').addEventListener('click', togglePause);
   $('#finish').addEventListener('click', finishRecording);
@@ -1060,6 +1056,14 @@ async function renderDetail(id) {
         <div class="box" id="comment-box" hidden></div>
         <div class="box" id="yt-box"></div>
         <div class="box">
+          <div class="box-head"><h3>文字起こし</h3><button class="btn btn-sm btn-primary" id="copy-text" type="button">全文をコピー</button></div>
+          <textarea class="transcript-text" id="transcript" readonly aria-label="文字起こしの全文"></textarea>
+          <div class="toolbar">
+            <label class="check"><input type="checkbox" id="with-time">時刻をつける</label>
+            <button class="link" id="save-text" type="button">テキストで保存（.txt）</button>
+          </div>
+        </div>
+        <div class="box">
           <h3>テロップを直す</h3>
           <p class="note">直すと自動で保存されます。</p>
           <div class="cues" id="cues"></div>
@@ -1097,7 +1101,35 @@ async function renderDetail(id) {
 
   // テロップ編集
   const list = $('#cues');
+  // 文字起こしの全文（テロップをつなげたもの）
+  const transcriptText = () => {
+    const withTime = $('#with-time').checked;
+    const lines = r.cues.filter((c) => c.text.trim()).map((c) => (withTime ? `[${fmtTime(c.start)}] ${c.text.trim()}` : c.text.trim()));
+    return withTime ? lines.join('\n') : joinSentences(lines);
+  };
+  const paintTranscript = () => {
+    const t = transcriptText();
+    $('#transcript').value = t || '文字起こしはまだありません。録画のときに「自動テロップ」をオンにすると、話した言葉が文字になります。';
+    $('#copy-text').disabled = !t;
+    $('#save-text').hidden = !t;
+  };
+  $('#with-time').addEventListener('change', paintTranscript);
+  $('#copy-text').addEventListener('click', async () => {
+    const t = transcriptText();
+    try {
+      await navigator.clipboard.writeText(t);
+      toast('文字起こしをコピーしました');
+    } catch {
+      $('#transcript').select();
+      toast('選択された文字をコピーしてください');
+    }
+  });
+  $('#save-text').addEventListener('click', () => {
+    downloadBlob(new Blob([transcriptText() + '\n'], { type: 'text/plain;charset=utf-8' }), `${safeFilename(r.title)}_文字起こし.txt`);
+  });
+  paintTranscript();
   const saveCues = async () => {
+    paintTranscript();
     const cur = await patch(id, { cues: r.cues });
     if (cur?.cloud?.done) syncMeta(id);
   };
@@ -1221,6 +1253,18 @@ async function renderDetail(id) {
   };
   paintShare();
   renderYouTubeBox(r, blob, remote);
+}
+
+// テロップの区切りを、読みやすい文章につなげる（文末なら改行、途中なら句点を補う）
+function joinSentences(lines) {
+  let out = '';
+  for (const l of lines) {
+    if (!out) out = l;
+    else if (/[。！？!?]$/.test(out)) out += '\n' + l;
+    else out += '。' + l;
+  }
+  if (out && !/[。！？!?]$/.test(out)) out += '。';
+  return out;
 }
 
 /* ---- YouTube に保管（非公開） ---- */
