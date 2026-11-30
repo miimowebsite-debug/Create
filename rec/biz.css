@@ -1,0 +1,75 @@
+/* One Take Business — ビジネス用の見た目（style.css の上に重ねる）
+   方針: 白とネイビーのクリーンな業務ツール。角は控えめ、影より細い線で区切る。文字は Inter ＋ Noto Sans JP。 */
+:root {
+  --bg: #f7f8fa;
+  --surface: #ffffff;
+  --surface-2: #f0f2f5;
+  --fg: #18202e;
+  --muted: #687185;
+  --line: #e3e6ec;
+  --accent: #1f3a66;
+  --accent-fg: #ffffff;
+  --accent-soft: #eaf0f8;
+  --rec: #d64545;
+  --stage: #10151f;
+  --shadow: 0 1px 2px rgba(16, 24, 40, 0.05);
+  --font: 'Inter', 'Noto Sans JP', -apple-system, BlinkMacSystemFont, 'Hiragino Sans', 'Yu Gothic UI', Meiryo, sans-serif;
+  --radius: 12px;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #0f131a;
+    --surface: #161b24;
+    --surface-2: #1e2430;
+    --fg: #e8ecf3;
+    --muted: #98a1b3;
+    --line: #273040;
+    --accent: #8fb0e6;
+    --accent-fg: #0f131a;
+    --accent-soft: #1d2a40;
+    --rec: #ff6b6b;
+    --stage: #090c11;
+    --shadow: 0 1px 2px rgba(0, 0, 0, 0.4);
+    color-scheme: dark;
+  }
+}
+
+body { font-weight: 400; letter-spacing: 0.01em; line-height: 1.75; }
+h1, h2, h3 { font-weight: 600; letter-spacing: 0.01em; }
+
+/* ロゴ */
+.brand { font-weight: 600; letter-spacing: -0.01em; gap: 10px; }
+.brand-mark { width: 14px; height: 14px; border-radius: 4px; background: var(--accent); box-shadow: none; }
+.brand-tag {
+  font-size: 11px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase;
+  color: var(--accent); background: var(--accent-soft); padding: 2px 8px; border-radius: 5px; margin-left: 2px;
+}
+
+/* ボタン・切り替え */
+.btn { border-radius: 8px; font-weight: 500; letter-spacing: 0.01em; }
+.btn:hover { color: var(--fg); border-color: color-mix(in srgb, var(--fg) 25%, var(--line)); }
+.btn-primary:hover, .btn-rec:hover { color: var(--accent-fg); }
+.btn-sm { border-radius: 6px; }
+.btn-rec { min-height: 48px; font-size: 15px; box-shadow: none; }
+.seg { border-radius: 9px; padding: 3px; }
+.seg label { border-radius: 7px; }
+.seg input:checked + label { color: var(--fg); font-weight: 600; box-shadow: 0 1px 2px rgba(16, 24, 40, 0.12); }
+.speed { border-radius: 9px; }
+.speed .btn[aria-pressed='true'] { color: var(--fg); box-shadow: 0 1px 2px rgba(16, 24, 40, 0.12); }
+.select, .share-url input, .dlg input[type='text'], .dlg input[type='url'] { border-radius: 8px; }
+
+/* 面（カード）: 影ではなく細い線で区切る */
+.studio { border-radius: 14px; box-shadow: none; border: 1px solid var(--line); }
+.box, .side-card, .yt-card, .empty { border-radius: 12px; box-shadow: none; border: 1px solid var(--line); }
+.player { border-radius: 10px; box-shadow: none; }
+.thumb { border-radius: 8px; box-shadow: none; }
+dialog { border-radius: 14px; }
+.safety, .phone-tip, .cam-tip { border-radius: 10px; }
+.toast { border-radius: 8px; }
+
+/* 文字の小物 */
+.time-chip, .owner-tag, .badge-yt { border-radius: 5px; }
+.live-caption, .transcript-text, .composer textarea { border-radius: 10px; }
+.cue { border-radius: 8px; }
+.tabs button[aria-selected='true'] { font-weight: 600; }
+.watch-foot .dot { border-radius: 2px; }

@@ -1,8 +1,9 @@
+import { APP } from './config.js';
 // 録画はこのブラウザの IndexedDB に保存する。
 // 長い録画でも落ちたときに失わないよう、録画中から数秒ごとに「かけら（chunk）」として書き込む。
 import { flattenMp4, flatBlob } from './remux.js';
 
-const DB = 'onetake';
+const DB = APP.db;
 let dbp;
 
 function open() {

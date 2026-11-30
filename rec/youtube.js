@@ -1,9 +1,10 @@
+import { APP, k } from './config.js';
 // YouTube に「非公開」で保管する
 // Google のログイン画面で許可をもらい（Google Identity Services）、YouTube Data API で直接アップロードする。
 // サーバーは使わない。許可は1時間有効で、ブラウザのメモリにだけ置く。
 import { toSRT } from './telop.js';
 
-const KEY = 'onetake.youtube';
+const KEY = k('youtube');
 const SCOPE = 'https://www.googleapis.com/auth/youtube.upload https://www.googleapis.com/auth/youtube.force-ssl';
 const CHUNK = 8 * 1024 * 1024; // 256KB の倍数にする決まり
 
@@ -47,6 +48,8 @@ export async function signIn() {
     const client = google.accounts.oauth2.initTokenClient({
       client_id: clientId,
       scope: SCOPE,
+      // 個人用とビジネス用で YouTube のアカウントが違うので、毎回アカウントを選んでもらう
+      prompt: 'select_account',
       callback: (res) => {
         if (res.error) return reject(new Error(res.error === 'access_denied' ? 'YouTube への保管が許可されませんでした' : `Google の許可でエラーが出ました（${res.error}）`));
         if (!google.accounts.oauth2.hasGrantedAllScopes(res, ...SCOPE.split(' '))) return reject(new Error('必要な許可（YouTube へのアップロード）にチェックが入っていませんでした'));
@@ -99,7 +102,7 @@ export async function uploadPrivate(rec, blob, { onProgress, onStage } = {}) {
     body: JSON.stringify({
       snippet: {
         title: (rec.title || '録画').slice(0, 100),
-        description: `One Take で録画（${new Date(rec.createdAt).toLocaleString('ja-JP')}）`,
+        description: `${APP.name} で録画（${new Date(rec.createdAt).toLocaleString('ja-JP')}）`,
         categoryId: '22',
       },
       status: { privacyStatus: 'private', selfDeclaredMadeForKids: false },

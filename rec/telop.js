@@ -1,3 +1,4 @@
+import { k } from './config.js';
 // テロップ（字幕）: プレーヤーへの重ね表示、SRT 書き出し、テロップ焼き込み書き出し
 import { workerTicker } from './util.js';
 
@@ -37,7 +38,7 @@ export function splitCue(start, end, text, max = 28) {
 }
 
 // テロップの表示・非表示（見る人ごとにこのブラウザで覚える）
-const TELOP_KEY = 'onetake.telop';
+const TELOP_KEY = k('telop');
 function telopPref() {
   try { return localStorage.getItem(TELOP_KEY) !== 'off'; } catch { return true; }
 }

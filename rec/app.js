@@ -1,3 +1,4 @@
+import { APP, k } from './config.js';
 import { $, fmtTime, fmtDate, fmtSize, newId, toast, copyText, downloadBlob, safeFilename, extFor, fixDuration } from './util.js';
 import { store, askPersist, videoBlob, finalize, usage, formatInfo } from './store.js';
 import { Recorder, QUALITY, canScreen, canCaption, pickMime, drawCam } from './recorder.js';
@@ -8,7 +9,7 @@ import { phoneCam, qrSvg } from './phonecam.js';
 import * as yt from './youtube.js';
 
 const view = $('#view');
-const PREFS = 'onetake.prefs';
+const PREFS = k('prefs');
 let rec = null; // 録画中の Recorder
 let recId = null; // 録画中の記録 ID
 let pip = null; // 小窓（Document Picture-in-Picture）
@@ -284,6 +285,8 @@ async function syncFromCloud() {
     cloudTotal = list.total;
     cloudLimit = list.limit || null;
     cloudOps = list.ops || null;
+    // 個人用とビジネス用で保存場所を共有しているので、自分の側の録画だけを扱う（容量は合計で見る）
+    list.items = list.items.filter((i) => APP.isMine(i.id));
     const cloudIds = new Set(list.items.filter((i) => i.files.includes('meta.json')).map((i) => i.id));
     const local = await store.all();
     const localIds = new Set(local.map((r) => r.id));
@@ -1352,7 +1355,7 @@ function renderYouTubeDetail(r) {
   $('#yt-open').href = r.youtube.url;
   $('#yt-studio').href = r.youtube.studio || 'https://studio.youtube.com/';
   $('#yt-forget').addEventListener('click', async () => {
-    const ok = await ask('一覧から外しますか？', 'YouTube の動画はそのまま残ります。One Take の一覧からだけ外します。', [{ value: 'yes', label: '外す', kind: 'btn-primary' }]);
+    const ok = await ask('一覧から外しますか？', `YouTube の動画はそのまま残ります。${APP.name} の一覧からだけ外します。`, [{ value: 'yes', label: '外す', kind: 'btn-primary' }]);
     if (ok !== 'yes') return;
     if (r.cloud?.done && cloud.getConfig()) await cloud.removeCloud(r.id).catch(() => {});
     await store.del(r.id);
@@ -1510,7 +1513,7 @@ async function copy(text, okMsg) {
 }
 $('#copy-worker').addEventListener('click', async () => {
   try {
-    const code = await (await fetch('worker/worker.js')).text();
+    const code = await (await fetch(new URL('./worker/worker.js', import.meta.url))).text();
     copy(code, 'Worker のコードをコピーしました');
   } catch {
     toast('コードを読み込めませんでした');
@@ -1561,7 +1564,7 @@ $('#cfg-save').addEventListener('click', async () => {
   try {
     await cloud.ping(cfg);
   } catch (e) {
-    if (prev) localStorage.setItem('onetake.cloud', JSON.stringify(prev));
+    if (prev) localStorage.setItem(k('cloud'), JSON.stringify(prev));
     else cloud.clearConfig();
     return show(e.message);
   } finally {

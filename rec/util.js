@@ -1,3 +1,4 @@
+import { APP } from './config.js';
 // 小物: 時間の表記、トースト、ID
 export const $ = (sel, root = document) => root.querySelector(sel);
 
@@ -25,7 +26,8 @@ export function fmtSize(bytes) {
 export function newId() {
   const a = new Uint8Array(9);
   crypto.getRandomValues(a);
-  return Array.from(a, (b) => 'abcdefghijkmnopqrstuvwxyz23456789'[b % 33]).join('');
+  // ビジネス用は「l」で始める（個人用の文字には l がないので混ざらない）
+  return APP.idPrefix + Array.from(a, (b) => 'abcdefghijkmnopqrstuvwxyz23456789'[b % 33]).join('');
 }
 
 let toastTimer;
