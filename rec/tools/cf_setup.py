@@ -14,6 +14,7 @@ API トークンはこのスクリプトには書かない（Claude Code のプ�
   1. api.cloudflare.com 用の Cloudflare API トークンを request_credential で入れてもらう
      （権限: Workers Scripts Edit / Workers R2 Storage Edit / D1 Edit / Account Settings Read）
   2. python3 rec/tools/cf_setup.py
+  手元のパソコンで動かすときは、環境変数 CLOUDFLARE_API_TOKEN にトークンを入れてから実行する。
   状態ファイルがないとき（新しい環境など）は、Cloudflare に保存済みの合言葉（UPLOAD_TOKEN）を
   そのまま残して Worker のコードだけを入れ替える。合言葉を作り直すのは、まだ一度も設定していないときだけ。
 """
@@ -28,6 +29,9 @@ NAME = 'onetake'
 
 def call(method, path, body=None, headers=None, raw=None):
     h = {'Content-Type': 'application/json', **(headers or {})}
+    # Claude Code のクラウド環境では、プロキシがトークンを付ける。手元で動かすときは環境変数から付ける
+    if os.environ.get('CLOUDFLARE_API_TOKEN'):
+        h['Authorization'] = 'Bearer ' + os.environ['CLOUDFLARE_API_TOKEN']
     data = raw if raw is not None else (json.dumps(body).encode() if body is not None else None)
     req = urllib.request.Request(API + path, data=data, method=method, headers=h)
     try:

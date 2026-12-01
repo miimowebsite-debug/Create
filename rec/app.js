@@ -1522,6 +1522,9 @@ async function copy(text, okMsg) {
     toast('コピーできませんでした。手で選んでコピーしてください');
   }
 }
+// Google の設定に入れるアドレス（このアプリを置いたサイト）を表示する
+document.querySelectorAll('.js-origin').forEach((el) => (el.textContent = location.origin));
+
 $('#copy-worker').addEventListener('click', async () => {
   try {
     const code = await (await fetch(new URL('./worker/worker.js', import.meta.url))).text();

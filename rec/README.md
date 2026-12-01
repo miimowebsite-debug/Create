@@ -1,6 +1,6 @@
 # ワンテイク（無料の画面録画ツール）
 
-> ビジネス用の One Take Business は `rec/biz/` にあります（機能は同じで、見た目・録画・設定が別）。開発の引き継ぎは [HANDOFF.md](HANDOFF.md) を見てください。
+> ビジネス用の One Take Business は `rec/biz/` にあります（機能は同じで、見た目・録画・設定が別）。開発の引き継ぎは [HANDOFF.md](HANDOFF.md) を見てください。ほかの人が自分用に組み立てるときは、Claude Code に [SETUP_FOR_CLAUDE.md](SETUP_FOR_CLAUDE.md) を渡します。
 
 Loom のように、画面とカメラを録画してリンクで共有するためのツールです。アプリは GitHub Pages に置くだけで動き、動画は自分の Cloudflare R2（無料枠 10GB）に保存します。
 
