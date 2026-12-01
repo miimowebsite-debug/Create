@@ -20,7 +20,7 @@ Loom の代わりに使う、無料の画面録画ツールです。録画、自
 - **料金がかからない仕組み**: R2 へのやりとりはすべて、D1 の帳簿に回数を記録してから実行します。保存量 9GB、書き込み月90万回、読み込み月900万回で止め、帳簿が使えないときも止めます。詳しくは README の「料金がかからない仕組み」にあります。この仕組みは弱めないでください。
 - **スマホをカメラにする**: `rec/phonecam.js`（パソコン側）と `rec/cam.html` / `rec/cam.js`（スマホ側）です。WebRTC の接続の受け渡しだけを Worker と D1 で行います（`/api/pair`、`/p/<code>`）。
 - **YouTube**: `rec/youtube.js` です。Google Identity Services で許可をもらい、YouTube Data API で**非公開**アップロードします（審査なしで使える範囲）。クライアント ID は利用者が Google Cloud で作って設定画面に入れます。
-- **MP4**: Chrome の細切れ MP4 を、`rec/remux.js` で普通の MP4 に組み直しています。
+- **MP4**: Chrome の細切れ MP4 を、`rec/remux.js` で普通の MP4 に組み直しています。iPhone（Safari / AVFoundation）は MP4 の決まりに厳しく、最初のやり方では再生できませんでした（2026-12-01）。原因は、`mvhd` の next_track_ID が 0、音声トラックの変換行列が全部 0、音声 `esds` に SLConfigDescriptor がない、の3点です。今は直していて、組み直しのやり方に `FLAT_VERSION`（今は 2）を付けています。古い版で組み直した録画は、開いたときに組み直し、共有済みなら「iPhone で再生できるように直す」ボタンで送り直します。`ffmpeg -c copy -movflags +faststart` の出力と見比べると、違いを確かめやすいです。
 
 ## 公開のしかた
 1. 作業ブランチ（このセッションでは `claude/great-hypatia-te2igu`）にコミットして push します。

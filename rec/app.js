@@ -1,6 +1,6 @@
 import { APP, k } from './config.js';
 import { $, fmtTime, fmtDate, fmtSize, newId, toast, copyText, downloadBlob, safeFilename, extFor, fixDuration } from './util.js';
-import { store, askPersist, videoBlob, finalize, usage, formatInfo } from './store.js';
+import { store, askPersist, videoBlob, finalize, usage, formatInfo, refreshFlat } from './store.js';
 import { Recorder, QUALITY, canScreen, canCaption, pickMime, drawCam } from './recorder.js';
 import { mountPlayer, toSRT, burnIn } from './telop.js';
 import * as cloud from './cloud.js';
@@ -82,7 +82,7 @@ function startUpload(id) {
         save: (x) => patch(id, { upload: x.upload }),
       });
       await cloud.putThumb(r);
-      r = await patch(id, (c) => ({ cloud: { done: true, at: Date.now() }, sharedUrl: cloud.watchUrl(cloud.getConfig(), id), pendingUpload: false, upload: c.upload }));
+      r = await patch(id, (c) => ({ cloud: { done: true, at: Date.now() }, sharedUrl: cloud.watchUrl(cloud.getConfig(), id), pendingUpload: false, needsReupload: false, upload: c.upload }));
       await cloud.putMeta(r);
       state.progress = 1;
       state.running = false;
@@ -1024,6 +1024,9 @@ async function renderDetail(id) {
     return;
   }
   if (r.youtube) return renderYouTubeDetail(r);
+  // 古いやり方で組み直した録画は、今のやり方で組み直す（iPhone で再生できるように）
+  const fixed = await refreshFlat(r);
+  if (fixed !== r) Object.assign(r, fixed);
   const cfg = cloud.getConfig();
   const blob = r.local !== false ? await videoBlob(r) : null;
   const remote = !blob && r.cloud?.done && cfg ? cloud.publicUrl(cfg, id, `video.${extFor(r.mime)}`) : null;
@@ -1375,10 +1378,18 @@ async function renderShareBox(id) {
   if (r.cloud?.done && !up?.running) {
     box.innerHTML = `
       <h3>共有リンク</h3>
+      <div class="fix-iphone" id="fix-iphone" hidden>
+        <p class="note">この動画は、iPhone では再生できない形でクラウドに送られています。直した形で送り直すと、同じリンクのまま iPhone でも見られるようになります。</p>
+        <button class="btn btn-sm btn-primary" id="reupload" type="button">iPhone で再生できるように直す</button>
+      </div>
       <div class="share-url"><input readonly id="share-url" aria-label="共有リンク"><button class="btn btn-sm btn-primary" id="copy" type="button">コピー</button></div>
       <p class="note">リンクを知っている人なら誰でも見られます。</p>
       <div class="toolbar"><a class="btn btn-sm" id="open-share" target="_blank" rel="noopener">開いてみる</a><button class="btn btn-sm btn-ghost btn-danger" id="unshare" type="button">共有をやめる</button></div>`;
     const url = r.sharedUrl || cloud.watchUrl(cfg, id);
+    if (r.needsReupload && r.local !== false) {
+      $('#fix-iphone').hidden = false;
+      $('#reupload').addEventListener('click', () => startUpload(id));
+    }
     $('#share-url').value = url;
     $('#open-share').href = url;
     $('#copy').addEventListener('click', () => copyText(url, $('#share-url')));

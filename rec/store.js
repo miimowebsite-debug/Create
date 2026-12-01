@@ -1,7 +1,7 @@
 import { APP } from './config.js';
 // 録画はこのブラウザの IndexedDB に保存する。
 // 長い録画でも落ちたときに失わないよう、録画中から数秒ごとに「かけら（chunk）」として書き込む。
-import { flattenMp4, flatBlob } from './remux.js';
+import { flattenMp4, flatBlob, FLAT_VERSION } from './remux.js';
 
 const DB = APP.db;
 let dbp;
@@ -76,8 +76,9 @@ export async function videoBlob(rec) {
     if (!parts.length) return null;
     raw = new Blob(parts, { type: rec.mime });
   }
-  if (rec.flat) return flatBlob(raw, rec.flat);
-  // 最初の版で撮った MP4 は、その場で普通の MP4 に組み直す
+  // 古いやり方で組み直した録画は、その場で今のやり方で組み直す（iPhone で再生できるように）
+  if (rec.flat && (rec.flat.version || 1) >= FLAT_VERSION) return flatBlob(raw, rec.flat);
+  // 最初の版で撮った MP4 も、その場で普通の MP4 に組み直す
   if (/mp4/.test(rec.mime)) {
     const flat = await flattenMp4(raw).catch(() => null);
     if (flat) return flatBlob(raw, flat);
@@ -110,6 +111,23 @@ export function formatInfo(rec) {
 }
 
 // 録画データを「普通の MP4」に組み直す情報を作って記録に入れる
+// 古いやり方で組み直した録画を、今のやり方で組み直して記録を更新する。
+// すでにクラウドに送ってあれば needsReupload を立てる（iPhone で再生できるように送り直すため）
+export async function refreshFlat(rec) {
+  if (!rec.flat || (rec.flat.version || 1) >= FLAT_VERSION || rec.blob) return rec;
+  const parts = await store.chunks(rec.id);
+  if (!parts.length) return rec;
+  const flat = await flattenMp4(new Blob(parts)).catch(() => null);
+  if (!flat) return rec;
+  return (
+    (await store.patch(rec.id, (cur) => ({
+      flat,
+      size: flat.header.length + flat.ranges.reduce((n, [a, b]) => n + (b - a), 0),
+      needsReupload: !!cur.cloud?.done,
+    }))) || rec
+  );
+}
+
 export async function finalize(rec) {
   if (!/mp4/.test(rec.mime) || rec.flat) return rec;
   const parts = await store.chunks(rec.id);
