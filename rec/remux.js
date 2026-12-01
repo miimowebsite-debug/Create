@@ -244,7 +244,17 @@ export async function flattenMp4(blob) {
     return map[lo].out + (pos - map[lo].start);
   };
 
-  /* 6. 新しい moov を作る（チャンクの位置は 64bit で書くので、moov の大きさは位置に関係なく決まる） */
+  /* 6. 新しい moov を作る
+   * iPhone（Safari / AVFoundation）は MP4 の決まりに厳しいので、MediaRecorder の細切れ MP4 から
+   * 引き継いだ次の点を直す:
+   *  - mvhd の next_track_ID が 0 → 使っている番号より大きい数にする
+   *  - トラックの変換行列が全部 0 → 単位行列にする
+   *  - 音声（mp4a）の esds に必須の SLConfigDescriptor がない → 作り直す
+   *  - ftyp の宣言、mdat の大きさ・チャンク位置の書き方を、一般的な形（32bit）にそろえる
+   */
+  const maxTrackId = Math.max(...list.map((t) => t.id));
+  const totalGuess = ftyp.byteLength + moov.byteLength * 2 + payload + 64;
+  const small = totalGuess < 0xffffffff; // 4GB 未満なら 32bit の書き方にする
   const buildMoov = (dataStart) => {
     const traks = [];
     let movieDur = 0;
@@ -283,26 +293,114 @@ export async function flattenMp4(blob) {
       });
       const stscBox = full('stsc', 0, 0, u32(stsc.length), ...stsc.flatMap(([f, n]) => [u32(f), u32(n), u32(1)]));
       const stszBox = full('stsz', 0, 0, u32(0), u32(tr.sizes.length), ...tr.sizes.map(u32));
-      const co64Box = full('co64', 0, 0, u32(tr.chunks.length), ...tr.chunks.map((c) => u64(dataStart + toOut(c.pos))));
-      const stbl = box('stbl', tr.stsd, sttsBox, cttsBox, stssBox, stscBox, stszBox, co64Box);
+      const offsets = tr.chunks.map((c) => dataStart + toOut(c.pos));
+      const coBox = small ? full('stco', 0, 0, u32(offsets.length), ...offsets.map(u32)) : full('co64', 0, 0, u32(offsets.length), ...offsets.map(u64));
+      const stsd = tr.handler === 'soun' ? fixAudioStsd(tr.stsd, tr, mediaDur) : tr.stsd;
+      const stbl = box('stbl', stsd, sttsBox, cttsBox, stssBox, stscBox, stszBox, coBox);
       const minf = box('minf', ...tr.minfHead, stbl);
       const mdia = box('mdia', patchDuration(tr.mdhd, 'mdhd', mediaDur), tr.hdlr, minf);
-      traks.push({ mvDur, make: () => box('trak', patchDuration(tr.tkhd, 'tkhd', mvDur), mdia) });
+      traks.push({ mvDur, make: () => box('trak', fixMatrix(patchDuration(tr.tkhd, 'tkhd', mvDur)), mdia) });
     }
     const mvhdOut = patchDuration(bytes(moov, mvhd), 'mvhd', movieDur);
+    new DataView(mvhdOut.buffer).setUint32(mvhdOut.length - 4, maxTrackId + 1); // next_track_ID
     return { moov: box('moov', mvhdOut, ...traks.map((t) => t.make())), movieDur };
   };
-  const ftypBytes = new Uint8Array(ftyp.buffer);
+  // 一般的な ftyp（MediaRecorder の iso6 などは付けない）
+  const ftypBytes = box('ftyp', new TextEncoder().encode('isom'), u32(0x200), new TextEncoder().encode('isomiso2avc1mp41'));
+  const mdatHeadLen = small ? 8 : 16;
   const probe = buildMoov(0);
-  const dataStart = ftypBytes.length + probe.moov.length + 16;
+  const dataStart = ftypBytes.length + probe.moov.length + mdatHeadLen;
   const { moov: moovOut, movieDur } = buildMoov(dataStart);
-  const mdatHead = concat([u32(1), new TextEncoder().encode('mdat'), u64(payload + 16)]);
+  const mdatHead = small
+    ? concat([u32(payload + 8), new TextEncoder().encode('mdat')])
+    : concat([u32(1), new TextEncoder().encode('mdat'), u64(payload + 16)]);
   return {
     header: concat([ftypBytes, moovOut, mdatHead]),
     ranges: mdats.map((m) => [m.start, m.end]),
     duration: Math.round((movieDur / mvTimescale) * 1000),
     codecs: list.map((t) => String.fromCharCode(...t.stsd.slice(20, 24))), // 例: ['avc1', 'mp4a'] / ['avc1', 'Opus']
+    version: FLAT_VERSION,
   };
+}
+
+// 組み直し方を変えたら上げる（古いやり方で組み直した録画を作り直すため）
+export const FLAT_VERSION = 2;
+
+// トラックの変換行列が全部 0 なら単位行列にする（tkhd の最後の 44 バイト = 行列 36 + 幅・高さ 8）
+function fixMatrix(tkhd) {
+  const at = tkhd.length - 44;
+  if (tkhd.slice(at, at + 36).some((b) => b !== 0)) return tkhd;
+  const out = tkhd.slice();
+  const dv = new DataView(out.buffer);
+  dv.setUint32(at, 0x00010000);
+  dv.setUint32(at + 16, 0x00010000);
+  dv.setUint32(at + 32, 0x40000000);
+  return out;
+}
+
+// MPEG-4 の記述子（タグ + 長さ + 中身）
+function descriptor(tag, ...parts) {
+  const body = concat(parts);
+  const n = body.length;
+  return concat([new Uint8Array([tag, 0x80 | ((n >> 21) & 0x7f), 0x80 | ((n >> 14) & 0x7f), 0x80 | ((n >> 7) & 0x7f), n & 0x7f]), body]);
+}
+
+// esds の中から DecoderSpecificInfo（AudioSpecificConfig）を取り出す
+function findAsc(esds) {
+  for (let i = 12; i + 2 < esds.length; i++) {
+    if (esds[i] !== 0x05) continue;
+    let j = i + 1, len = 0;
+    for (let k = 0; k < 4; k++) {
+      const b = esds[j++];
+      len = (len << 7) | (b & 0x7f);
+      if (!(b & 0x80)) break;
+    }
+    if (len > 0 && len < 64 && j + len <= esds.length) return esds.slice(j, j + len);
+  }
+  return null;
+}
+
+// 音声（mp4a）のサンプル記述を、決まりどおりの esds（SLConfigDescriptor つき）で作り直す
+function fixAudioStsd(stsd, tr, mediaDur) {
+  try {
+    const dv = new DataView(stsd.buffer, stsd.byteOffset, stsd.byteLength);
+    const entryStart = 16; // stsd: size4 type4 verflags4 count4
+    const entrySize = dv.getUint32(entryStart);
+    const type = String.fromCharCode(...stsd.slice(entryStart + 4, entryStart + 8));
+    if (type !== 'mp4a') return stsd;
+    const head = stsd.slice(entryStart, entryStart + 36); // AudioSampleEntry の固定部分
+    const children = [];
+    let o = entryStart + 36;
+    let asc = null;
+    while (o + 8 <= entryStart + entrySize) {
+      const size = dv.getUint32(o);
+      const t = String.fromCharCode(...stsd.slice(o + 4, o + 8));
+      if (size < 8) break;
+      const b = stsd.slice(o, o + size);
+      if (t === 'esds') asc = findAsc(b);
+      else children.push(b);
+      o += size;
+    }
+    if (!asc) return stsd;
+    const totalBytes = tr.sizes.reduce((a, b) => a + b, 0);
+    const seconds = mediaDur / tr.timescale || 1;
+    const avg = Math.round((totalBytes * 8) / seconds);
+    const maxSize = Math.max(...tr.sizes);
+    const dcd = descriptor(
+      0x04,
+      new Uint8Array([0x40, 0x15, (maxSize >> 16) & 0xff, (maxSize >> 8) & 0xff, maxSize & 0xff]),
+      u32(avg),
+      u32(avg),
+      descriptor(0x05, asc),
+    );
+    const es = descriptor(0x03, new Uint8Array([(tr.id >> 8) & 0xff, tr.id & 0xff, 0x00]), dcd, descriptor(0x06, new Uint8Array([0x02])));
+    const esds = full('esds', 0, 0, es);
+    const bodyLen = head.length - 8 + esds.length + children.reduce((n, c) => n + c.length, 0);
+    const entry = concat([u32(bodyLen + 8), head.slice(4), esds, ...children]);
+    return full('stsd', 0, 0, u32(1), entry);
+  } catch {
+    return stsd;
+  }
 }
 
 export function flatBlob(raw, flat) {
