@@ -190,7 +190,7 @@ async function main() {
     src: `${base}/${file}`,
     cues,
     poster: `${base}/thumb.jpg`,
-    crossOrigin: true,
+    // 見るだけなので「よそのサイトから安全に読み込むモード」は使わない（iPhone の Safari で再生できなくなることがあるため）
     onTime: (ms, c) => {
       $('#c-at-label').textContent = `${fmtTime(ms)} の場面に`;
       const row = c ? rows[cues.indexOf(c)] : null;
@@ -201,7 +201,20 @@ async function main() {
     },
   });
   fixDuration(player.video);
-  player.video.addEventListener('error', () => toast('動画を再生できませんでした。Chrome や Safari で開き直してみてください', 5000));
+  // 再生できないときは、ダウンロードして見られるようにする
+  player.video.addEventListener('error', () => {
+    if (document.querySelector('.play-fallback')) return;
+    const box = document.createElement('div');
+    box.className = 'play-fallback';
+    const p = document.createElement('p');
+    p.textContent = 'このブラウザでは動画を再生できませんでした。ダウンロードすると、スマホの写真アプリなどで見られます。';
+    const a = document.createElement('a');
+    a.className = 'btn btn-primary';
+    a.href = `${base}/${file}?dl=${encodeURIComponent(title.slice(0, 60) + '.' + file.split('.').pop())}`;
+    a.textContent = '動画をダウンロードして見る';
+    box.append(p, a);
+    $('#player').after(box);
+  });
   player.video.addEventListener('durationchange', () => drawMarkers());
   function jump(ms) {
     player.seek(ms + 1);
