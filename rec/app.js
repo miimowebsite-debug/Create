@@ -173,14 +173,33 @@ async function renderHome() {
         <div class="countdown" id="countdown" hidden></div>
       </div>
       <div class="panel" id="panel"></div>
+      <div class="memo" aria-label="メモ">
+        <label class="memo-col"><span class="field-label">メモ 1</span>
+          <textarea id="memo-1" placeholder="元の文章など" spellcheck="false"></textarea></label>
+        <label class="memo-col"><span class="field-label">メモ 2</span>
+          <textarea id="memo-2" placeholder="直した文章・話すことなど" spellcheck="false"></textarea></label>
+      </div>
     </section>`);
   view.append(studio);
+  mountMemo();
   renderSetup(p);
 
   view.append(el(`<div class="section-head"><h2>録画</h2><span class="note" id="lib-note"></span></div>`));
   view.append(el(`<div class="grid" id="library"></div>`));
   await renderLibrary();
   syncFromCloud();
+}
+
+// プレビューの下の2列メモ。打った内容はこの端末に自動で残り、録画や画面の切り替えでは消えない
+function mountMemo() {
+  for (const n of [1, 2]) {
+    const ta = $(`#memo-${n}`);
+    const key = k(`memo${n}`);
+    try { ta.value = localStorage.getItem(key) || ''; } catch {}
+    ta.addEventListener('input', () => {
+      try { localStorage.setItem(key, ta.value); } catch {}
+    });
+  }
 }
 
 let libraryRun = 0;
