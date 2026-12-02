@@ -78,7 +78,7 @@ function patchDuration(src, kind, duration) {
   const out = src.slice();
   const dv = new DataView(out.buffer);
   const v = out[8];
-  const at = { mvhd: v ? 32 : 24, tkhd: v ? 40 : 28, mdhd: v ? 32 : 24 }[kind];
+  const at = { mvhd: v ? 32 : 24, tkhd: v ? 36 : 28, mdhd: v ? 32 : 24 }[kind];
   if (v) dv.setBigUint64(at, BigInt(Math.round(duration)));
   else dv.setUint32(at, Math.min(0xffffffff, Math.round(duration)));
   return out;
@@ -145,7 +145,8 @@ export async function flattenMp4(blob) {
       tkhd: bytes(moov, tkhd),
       mdhd: bytes(moov, mdhd),
       hdlr: bytes(moov, hdlr),
-      minfHead: mi.filter((b) => b.type !== 'stbl').map((b) => bytes(moov, b)), // vmhd/smhd, dinf
+      // vmhd/smhd と dinf。dinf は MediaRecorder の形（url ボックスに余分な 1 バイト）ではなく、決まりどおりの形にする
+      minfHead: mi.filter((b) => b.type !== 'stbl').map((b) => (b.type === 'dinf' ? DINF : bytes(moov, b))),
       stsd: bytes(moov, stsd),
       sizes: [],
       durs: [],
@@ -251,6 +252,10 @@ export async function flattenMp4(blob) {
    *  - トラックの変換行列が全部 0 → 単位行列にする
    *  - 音声（mp4a）の esds に必須の SLConfigDescriptor がない → 作り直す
    *  - ftyp の宣言、mdat の大きさ・チャンク位置の書き方を、一般的な形（32bit）にそろえる
+   * FLAT_VERSION 3 で追加（2026-12-02、v2 でも iPhone で再生できない録画があった）:
+   *  - tkhd（version 1）の duration を書く位置がずれていて、トラックの長さが 0 になっていた → 正しい位置に書く
+   *  - edts/elst（編集リスト）を付ける、音声トラックの alternate_group を 1 にする
+   *  - 映像（avc1）のサンプル記述の予約欄を 0 にし、avcC を先頭に並べる。dinf を決まりどおりの形にする
    */
   const maxTrackId = Math.max(...list.map((t) => t.id));
   const totalGuess = ftyp.byteLength + moov.byteLength * 2 + payload + 64;
@@ -295,11 +300,17 @@ export async function flattenMp4(blob) {
       const stszBox = full('stsz', 0, 0, u32(0), u32(tr.sizes.length), ...tr.sizes.map(u32));
       const offsets = tr.chunks.map((c) => dataStart + toOut(c.pos));
       const coBox = small ? full('stco', 0, 0, u32(offsets.length), ...offsets.map(u32)) : full('co64', 0, 0, u32(offsets.length), ...offsets.map(u64));
-      const stsd = tr.handler === 'soun' ? fixAudioStsd(tr.stsd, tr, mediaDur) : tr.stsd;
+      const stsd = tr.handler === 'soun' ? fixAudioStsd(tr.stsd, tr, mediaDur) : fixVideoStsd(tr.stsd);
       const stbl = box('stbl', stsd, sttsBox, cttsBox, stssBox, stscBox, stszBox, coBox);
       const minf = box('minf', ...tr.minfHead, stbl);
       const mdia = box('mdia', patchDuration(tr.mdhd, 'mdhd', mediaDur), tr.hdlr, minf);
-      traks.push({ mvDur, make: () => box('trak', fixMatrix(patchDuration(tr.tkhd, 'tkhd', mvDur)), mdia) });
+      // edts: 「最初から最後までそのまま再生」という編集リスト（ffmpeg と同じ形）
+      // （B フレームで表示時刻がずれている映像は、ずれの分だけ先から始める）
+      const mediaTime = tr.handler === 'vide' && tr.ctos[0] > 0 ? tr.ctos[0] : 0;
+      const edts = box('edts', full('elst', 0, 0, u32(1), u32(Math.min(0xffffffff, Math.round(mvDur))), u32(mediaTime), u32(0x00010000)));
+      const tkhdOut = fixMatrix(patchDuration(tr.tkhd, 'tkhd', mvDur));
+      if (tr.handler === 'soun') setAlternateGroup(tkhdOut, 1);
+      traks.push({ mvDur, make: () => box('trak', tkhdOut, edts, mdia) });
     }
     const mvhdOut = patchDuration(bytes(moov, mvhd), 'mvhd', movieDur);
     new DataView(mvhdOut.buffer).setUint32(mvhdOut.length - 4, maxTrackId + 1); // next_track_ID
@@ -324,7 +335,7 @@ export async function flattenMp4(blob) {
 }
 
 // 組み直し方を変えたら上げる（古いやり方で組み直した録画を作り直すため）
-export const FLAT_VERSION = 2;
+export const FLAT_VERSION = 3;
 
 // トラックの変換行列が全部 0 なら単位行列にする（tkhd の最後の 44 バイト = 行列 36 + 幅・高さ 8）
 function fixMatrix(tkhd) {
@@ -336,6 +347,44 @@ function fixMatrix(tkhd) {
   dv.setUint32(at + 16, 0x00010000);
   dv.setUint32(at + 32, 0x40000000);
   return out;
+}
+
+// 決まりどおりの dinf（dref の中に、同じファイルを指す url ボックスが1つ）
+const DINF = box('dinf', full('dref', 0, 0, u32(1), full('url ', 0, 1)));
+
+// tkhd の alternate_group を書き換える（同じ役割のトラックの組。音声は 1 が一般的）
+function setAlternateGroup(tkhd, group) {
+  const at = tkhd[8] ? 54 : 42;
+  new DataView(tkhd.buffer, tkhd.byteOffset).setUint16(at, group);
+}
+
+// 映像（avc1 など）のサンプル記述を整える: 予約欄（pre_defined）を 0 にし、avcC / hvcC を先頭に、中身が 0 の btrt は外す
+function fixVideoStsd(stsd) {
+  try {
+    const dv = new DataView(stsd.buffer, stsd.byteOffset, stsd.byteLength);
+    const entryStart = 16;
+    const entrySize = dv.getUint32(entryStart);
+    const type = String.fromCharCode(...stsd.slice(entryStart + 4, entryStart + 8));
+    if (!['avc1', 'avc3', 'hvc1', 'hev1'].includes(type) || dv.getUint32(12) !== 1) return stsd;
+    const head = stsd.slice(entryStart, entryStart + 86); // VisualSampleEntry の固定部分
+    head[16] = 0;
+    head[17] = 0;
+    const kids = [];
+    let o = entryStart + 86;
+    while (o + 8 <= entryStart + entrySize) {
+      const size = dv.getUint32(o);
+      if (size < 8) break;
+      kids.push({ t: String.fromCharCode(...stsd.slice(o + 4, o + 8)), b: stsd.slice(o, o + size) });
+      o += size;
+    }
+    const order = (t) => (t === 'avcC' || t === 'hvcC' ? 0 : t === 'colr' ? 1 : t === 'pasp' ? 2 : 3);
+    const keep = kids.filter((k) => !(k.t === 'btrt' && k.b.slice(8).every((x) => x === 0))).sort((a, b) => order(a.t) - order(b.t));
+    const entry = concat([head, ...keep.map((k) => k.b)]);
+    new DataView(entry.buffer).setUint32(0, entry.length);
+    return full('stsd', 0, 0, u32(1), entry);
+  } catch {
+    return stsd;
+  }
 }
 
 // MPEG-4 の記述子（タグ + 長さ + 中身）
