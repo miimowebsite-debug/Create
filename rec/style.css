@@ -113,7 +113,21 @@ h1, h2, h3 { text-wrap: balance; line-height: 1.45; margin: 0; font-weight: 700;
   overflow: hidden;
 }
 @media (max-width: 760px) { .studio { grid-template-columns: minmax(0, 1fr); } }
-@media (min-width: 761px) { .studio > .stage { aspect-ratio: auto; min-height: 400px; height: 100%; } }
+@media (min-width: 761px) {
+  .studio > .stage { aspect-ratio: auto; min-height: 400px; height: 100%; grid-column: 1; grid-row: 1; }
+  .studio > .panel { grid-column: 2; grid-row: 1 / span 2; }
+  .studio > .memo { grid-column: 1; grid-row: 2; }
+}
+/* プレビューの下の2列メモ */
+.memo { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; padding: 16px; border-top: 1px solid var(--line); }
+@media (max-width: 480px) { .memo { grid-template-columns: minmax(0, 1fr); } }
+.memo-col { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.memo textarea {
+  width: 100%; min-height: 200px; resize: vertical; padding: 12px 14px;
+  border: 1px solid var(--line); border-radius: 14px; background: var(--bg);
+  font-size: 14.5px; line-height: 1.8;
+}
+.memo textarea::placeholder { color: var(--muted); }
 .stage {
   position: relative; background: var(--stage); aspect-ratio: 16 / 9; max-width: 100%;
   display: grid; place-items: center; container-type: inline-size; color: #f6ece8;
