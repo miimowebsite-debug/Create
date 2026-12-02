@@ -173,14 +173,17 @@ async function renderHome() {
         <div class="countdown" id="countdown" hidden></div>
       </div>
       <div class="panel" id="panel"></div>
-      <div class="memo" aria-label="メモ">
-        <label class="memo-col"><span class="field-label">メモ 1</span>
-          <textarea id="memo-1" placeholder="元の文章など" spellcheck="false"></textarea></label>
-        <label class="memo-col"><span class="field-label">メモ 2</span>
-          <textarea id="memo-2" placeholder="直した文章・話すことなど" spellcheck="false"></textarea></label>
-      </div>
     </section>`);
   view.append(studio);
+  // メモは録画カードの外に、1画面ぶんの大きさで置く。録画が始まるとここへ移るので、
+  // 画面を録っていてもメモだけが映り、プレビューが合わせ鏡のように映り込まない
+  view.append(el(`
+    <section class="memo" id="memo" aria-label="メモ">
+      <label class="memo-col"><span class="field-label">メモ 1</span>
+        <textarea id="memo-1" placeholder="元の文章など" spellcheck="false"></textarea></label>
+      <label class="memo-col"><span class="field-label">メモ 2</span>
+        <textarea id="memo-2" placeholder="直した文章・話すことなど" spellcheck="false"></textarea></label>
+    </section>`));
   mountMemo();
   renderSetup(p);
 
@@ -848,6 +851,8 @@ async function startRecording() {
     const held = new Promise((r) => (releaseLock = r));
     navigator.locks.request(`onetake-rec-${id}`, () => held);
   }
+  // 録画が始まる瞬間にメモへ移る（操作は上に戻るか「小窓で操作する」で）
+  $('#memo')?.scrollIntoView({ behavior: 'instant', block: 'start' });
   rec.start();
   await store.put({
     id,
