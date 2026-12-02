@@ -114,18 +114,20 @@ h1, h2, h3 { text-wrap: balance; line-height: 1.45; margin: 0; font-weight: 700;
 }
 @media (max-width: 760px) { .studio { grid-template-columns: minmax(0, 1fr); } }
 @media (min-width: 761px) {
-  .studio > .stage { aspect-ratio: auto; min-height: 400px; height: 100%; grid-column: 1; grid-row: 1; }
-  .studio > .panel { grid-column: 2; grid-row: 1 / span 2; }
-  .studio > .memo { grid-column: 1; grid-row: 2; }
+  .studio > .stage { aspect-ratio: auto; min-height: 400px; height: 100%; }
 }
-/* プレビューの下の2列メモ */
-.memo { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; padding: 16px; border-top: 1px solid var(--line); }
+/* 録画カードと一覧の間の、1画面ぶんの2列メモ（録画中はここだけが映る） */
+.memo {
+  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px;
+  height: 100vh; height: 100dvh; padding: 20px 0; margin-top: 28px;
+  scroll-margin-top: 0;
+}
 @media (max-width: 480px) { .memo { grid-template-columns: minmax(0, 1fr); } }
-.memo-col { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.memo-col { display: flex; flex-direction: column; gap: 6px; min-width: 0; min-height: 0; }
 .memo textarea {
-  width: 100%; min-height: 200px; resize: vertical; padding: 12px 14px;
-  border: 1px solid var(--line); border-radius: 14px; background: var(--bg);
-  font-size: 14.5px; line-height: 1.8;
+  flex: 1; width: 100%; min-height: 0; resize: none; padding: 20px 22px;
+  border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface);
+  font-size: 18px; line-height: 1.9;
 }
 .memo textarea::placeholder { color: var(--muted); }
 .stage {
