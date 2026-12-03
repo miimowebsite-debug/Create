@@ -1,0 +1,7 @@
+# 生成物（render.js で何度でも作り直せるのでコミットしない）
+money-zatsugaku/design/preview/out/
+
+# OS・エディタのゴミ
+.DS_Store
+Thumbs.db
+node_modules/
