@@ -1748,6 +1748,12 @@ function noTranscriptReason(info) {
   if (!info.on) return head + 'この動画は「自動テロップ」がオフのまま録画されていました。次からはオンにして録画してください。';
   if (info.unsupported) return head + 'このブラウザは自動テロップに対応していません。Chrome か Edge で録画してください。';
   if (info.err && CAPTION_ERRORS[info.err]) return head + '理由：' + CAPTION_ERRORS[info.err] + '。';
-  if (!info.heard) return head + '「自動テロップ」はオンでしたが、言葉が1つも届きませんでした。Mac の「システム設定 → サウンド → 入力」で選ばれているマイクに声が入っているか確かめてください（文字起こしは、アプリで選んだマイクではなく、そちらのマイクを聞いています）。';
+  if (!info.heard) {
+    // 原因を調べるための記録（ブラウザの種類と、マイクの渡し方）
+    const ua = info.ua || '';
+    const br = /Edg\/(\d+)/.exec(ua)?.[0] || /Chrome\/(\d+)/.exec(ua)?.[0] || (/Safari\//.test(ua) ? 'Safari' : '不明');
+    const memo = info.ua ? `\n\n【調べるための記録】ブラウザ: ${br}／マイクの渡し方: ${info.via || 'なし'}${info.fellBack ? '（直接渡しから切り替え）' : ''}` : '';
+    return head + '「自動テロップ」はオンでしたが、言葉が1つも届きませんでした。Mac の「システム設定 → サウンド → 入力」で選ばれているマイクに声が入っているか確かめてください。' + memo;
+  }
   return head;
 }
