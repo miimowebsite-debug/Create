@@ -1,7 +1,7 @@
 import { APP, k } from './config.js';
 import { $, fmtTime, fmtDate, fmtSize, newId, toast, copyText, downloadBlob, safeFilename, extFor, fixDuration } from './util.js';
 import { store, askPersist, videoBlob, finalize, usage, formatInfo, refreshFlat } from './store.js';
-import { Recorder, QUALITY, canScreen, canCaption, pickMime, drawCam } from './recorder.js';
+import { Recorder, QUALITY, canScreen, canCaption, pickMime, drawCam, CAPTION_ERRORS } from './recorder.js';
 import { mountPlayer, toSRT, burnIn } from './telop.js';
 import * as cloud from './cloud.js';
 import { flattenMp4, flatBlob } from './remux.js';
@@ -989,7 +989,7 @@ async function finishRecording() {
   closePip();
   const out = await r.finish();
   rec = null;
-  let saved = await patch(id, { duration: out.duration, cues: out.cues, thumb: out.thumb, mime: out.mime });
+  let saved = await patch(id, { duration: out.duration, cues: out.cues, capInfo: out.capInfo, thumb: out.thumb, mime: out.mime });
   saved = await finalize(saved);
   saved.status = 'done';
   saved.size = (await videoBlob(saved))?.size || 0;
@@ -1160,7 +1160,7 @@ async function renderDetail(id) {
   };
   const paintTranscript = () => {
     const t = transcriptText();
-    $('#transcript').value = t || '文字起こしはまだありません。録画のときに「自動テロップ」をオンにすると、話した言葉が文字になります。';
+    $('#transcript').value = t || noTranscriptReason(r.capInfo);
     $('#copy-text').disabled = !t;
     $('#save-text').hidden = !t;
   };
@@ -1740,3 +1740,14 @@ async function applySetupLink() {
 }
 
 applySetupLink().finally(() => recoverInterrupted().finally(route));
+
+// 文字起こしがないときに、録画のときの記録から理由を出す
+function noTranscriptReason(info) {
+  const head = '文字起こしはまだありません。';
+  if (!info) return head + '録画のときに「自動テロップ」をオンにすると、話した言葉が文字になります。';
+  if (!info.on) return head + 'この動画は「自動テロップ」がオフのまま録画されていました。次からはオンにして録画してください。';
+  if (info.unsupported) return head + 'このブラウザは自動テロップに対応していません。Chrome か Edge で録画してください。';
+  if (info.err && CAPTION_ERRORS[info.err]) return head + '理由：' + CAPTION_ERRORS[info.err] + '。';
+  if (!info.heard) return head + '「自動テロップ」はオンでしたが、言葉が1つも届きませんでした。Mac の「システム設定 → サウンド → 入力」で選ばれているマイクに声が入っているか確かめてください（文字起こしは、アプリで選んだマイクではなく、そちらのマイクを聞いています）。';
+  return head;
+}
