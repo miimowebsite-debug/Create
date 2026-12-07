@@ -25,6 +25,16 @@ export function pickMime() {
 export const canScreen = () => !!navigator.mediaDevices?.getDisplayMedia;
 export const canCaption = () => !!(window.SpeechRecognition || window.webkitSpeechRecognition);
 
+// 文字起こしが止まった理由（音声認識のエラー名 → 利用者向けの説明）
+export const CAPTION_ERRORS = {
+  'not-allowed': '音声認識が許可されませんでした。アドレス欄の左のマークから、マイクを「許可」にしてください',
+  'service-not-allowed': 'このブラウザでは音声認識が使えませんでした。Safari の場合は、Mac の Siri をオンにするか、Chrome で録画してください',
+  'audio-capture': 'マイクの音が取れませんでした。Mac の「システム設定 → サウンド → 入力」で使うマイクを選んでください',
+  'network': 'インターネットにつながらず、文字にできませんでした（Chrome は音声を Google に送って文字にしています）',
+  'language-not-supported': 'このブラウザは日本語の音声認識に対応していません。Chrome で録画してください',
+  'bad-grammar': '音声認識がうまく動きませんでした',
+};
+
 // 音声認識でテロップを作る（Chrome / Edge）。録画時間を基準にした時刻で記録する
 class Captioner {
   constructor(clock, onLive, onError) {
@@ -44,6 +54,7 @@ class Captioner {
       for (let i = e.resultIndex; i < e.results.length; i++) {
         const res = e.results[i];
         const text = res[0].transcript;
+        this.heard = true;
         if (this.phraseStart == null) this.phraseStart = Math.max(0, this.clock() - 600);
         if (res.isFinal) {
           const end = this.clock();
@@ -56,9 +67,15 @@ class Captioner {
       this.onLive(interim || this.lastFinal || '');
     };
     r.onerror = (e) => {
-      if (e.error === 'not-allowed' || e.error === 'service-not-allowed') {
-        this.active = false;
-        this.onError('音声認識が許可されなかったので、テロップなしで録画します');
+      // 無音（no-speech）や自分で止めたとき（aborted）はいつものことなので知らせない
+      const msg = CAPTION_ERRORS[e.error];
+      if (!msg) return;
+      this.err = e.error;
+      if (e.error === 'not-allowed' || e.error === 'service-not-allowed') this.active = false;
+      // 同じ理由は1回だけ知らせる（止まっても付け直すので、何度も起きることがある）
+      if (this.warned !== e.error) {
+        this.warned = e.error;
+        this.onError(`テロップ：${msg}`);
       }
     };
     r.onend = () => {
@@ -70,8 +87,21 @@ class Captioner {
   safeStart() {
     try { this.r.start(); } catch {}
   }
-  start() { this.active = true; this.safeStart(); }
-  pause() { this.active = false; try { this.r.stop(); } catch {} }
+  start() {
+    this.active = true;
+    this.safeStart();
+    // 20秒たっても1文字も届かないときは、録画中に知らせる（理由がわかっていればそちらを先に出している）
+    clearTimeout(this.watch);
+    this.watch = setTimeout(() => {
+      if (this.active && !this.heard && !this.warned) {
+        this.warned = 'silent';
+        this.onError('テロップ：まだ言葉が文字になっていません。Mac の「システム設定 → サウンド → 入力」のマイクで声が拾えているか確かめてください');
+      }
+    }, 20000);
+  }
+  pause() { this.active = false; clearTimeout(this.watch); try { this.r.stop(); } catch {} }
+  // 録り終わったあとに「なぜ文字にならなかったか」を出すための記録
+  info() { return { on: true, heard: !!this.heard, err: this.err || null }; }
   stop() { this.pause(); return this.snapshot(); }
   snapshot() { return [...this.cues].sort((a, b) => a.start - b.start); }
 }
@@ -291,6 +321,7 @@ export class Recorder {
       width: this.canvas.width,
       height: this.canvas.height,
       cues: cues.map((c) => ({ ...c, end: Math.min(c.end, duration) })),
+      capInfo: this.cap ? this.cap.info() : { on: !!this.captions, unsupported: !!this.captions && !canCaption() },
       thumb: this.thumb || snapshot(this.canvas),
     };
     this.dispose();
