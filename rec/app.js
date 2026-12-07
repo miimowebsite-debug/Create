@@ -245,6 +245,11 @@ function paintBadge(badge, r) {
     badge.classList.add('badge-warn');
   } else if (r.youtube) {
     badge.textContent = 'YouTube に保管済み';
+  } else if (r.ytQueue?.error) {
+    badge.textContent = 'YouTube 予約が止まっています';
+    badge.classList.add('badge-warn');
+  } else if (r.ytQueue) {
+    badge.textContent = 'YouTube 予約中';
   } else if (r.cloud?.done) {
     badge.textContent = '共有中';
   } else {
@@ -337,6 +342,22 @@ async function syncFromCloud() {
           ...(m.youtube?.url ? { youtube: { id: String(m.youtube.id || ''), url: String(m.youtube.url), studio: m.youtube.studio ? String(m.youtube.studio) : null } } : {}),
         });
         changed = true;
+      } catch {}
+    }
+    // YouTube に予約した録画: 見回りが送り終えていたら、この端末の動画も消して「保管済み」にする
+    const cloudItems = new Map(list.items.map((i) => [i.id, i]));
+    for (const r of local) {
+      const it = cloudItems.get(r.id);
+      if (!r.ytQueue || r.youtube || !it?.files.includes('meta.json')) continue;
+      try {
+        const m = await cloud.fetchMeta(r.id);
+        if (m.youtube?.url) {
+          await finishYouTube(r.id, m.youtube);
+          changed = true;
+        } else if ((m.ytQueue?.error || null) !== (r.ytQueue.error || null)) {
+          await patch(r.id, { ytQueue: { ...r.ytQueue, error: m.ytQueue?.error ? String(m.ytQueue.error).slice(0, 300) : null } });
+          changed = true;
+        }
       } catch {}
     }
     // クラウドで消えたものは「この端末だけ」に戻す（この端末にもなければ一覧から外す）
@@ -1302,13 +1323,67 @@ function joinSentences(lines) {
 function renderYouTubeBox(r, blob, remote) {
   const box = $('#yt-box');
   if (!box) return;
+  const cfg = cloud.getConfig();
+
+  // 予約済み: パソコンを閉じても、クラウドから YouTube に送られる
+  if (r.ytQueue) {
+    box.innerHTML = `
+      <h3>YouTube に保管（予約済み）</h3>
+      <p class="note">${
+        r.ytQueue.error
+          ? `止まっています：${String(r.ytQueue.error).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`)}<br>直ると、次の見回りで自動で続きをします。`
+          : r.cloud?.done
+            ? 'クラウドから YouTube に非公開で送ります。3時間ごとの見回りで送るので、パソコンを閉じたりスリープにしても大丈夫です。送り終わると、クラウドとこの端末から動画が消えます。'
+            : 'クラウドに送り終わったら、見回りが YouTube に送ります。クラウドへの送信が終わるまでは、このページを開いたままにしてください。'
+      }</p>
+      <button class="btn btn-sm" id="yt-cancel" type="button" style="align-self:flex-start">予約をやめる</button>`;
+    $('#yt-cancel').addEventListener('click', async () => {
+      const cur = await patch(r.id, { ytQueue: null });
+      if (cur.cloud?.done && cloud.getConfig()) await cloud.putMeta(cur).catch((e) => toast(e.message, 4000));
+      toast('YouTube への予約をやめました');
+      renderYouTubeBox(cur, blob, remote);
+      listeners.forEach((fn) => fn(r.id));
+    });
+    return;
+  }
+
   const ready = !!yt.getClientId();
   box.innerHTML = `
     <h3>YouTube に保管</h3>
-    <p class="note">${ready ? '非公開で YouTube にアップロードし、テロップも字幕として付けます。終わったら、クラウドとこの端末から動画を消して空きを作ります。' : '最初に一度だけ、Google の設定が必要です（5分ほど）。'}</p>
+    <p class="note">${
+      cfg
+        ? '非公開で YouTube に送り、テロップも字幕として付けます。終わったら、クラウドとこの端末から動画を消して空きを作ります。「予約」なら、パソコンを閉じたりスリープにしても、クラウドから送られます（3時間ごとの見回り）。'
+        : ready
+          ? '非公開で YouTube にアップロードし、テロップも字幕として付けます。終わったら、この端末から動画を消して空きを作ります。'
+          : '最初に一度だけ、Google の設定が必要です（5分ほど）。'
+    }</p>
     <div class="progress" id="yt-progress" hidden><i id="yt-bar"></i></div>
     <p class="note" id="yt-stage" hidden></p>
-    <button class="btn ${ready ? 'btn-primary' : ''}" id="yt-go" type="button">${ready ? 'YouTube に保管（非公開）' : 'YouTube の設定をする'}</button>`;
+    <div class="row" style="display:flex;gap:8px;flex-wrap:wrap">
+      ${cfg ? '<button class="btn btn-primary" id="yt-queue" type="button">YouTube に保管を予約（パソコンを閉じてもOK）</button>' : ''}
+      <button class="btn ${cfg ? 'btn-sm' : ready ? 'btn-primary' : ''}" id="yt-go" type="button">${ready ? (cfg ? '今すぐこのパソコンから送る' : 'YouTube に保管（非公開）') : 'YouTube の設定をする'}</button>
+    </div>`;
+
+  $('#yt-queue')?.addEventListener('click', async () => {
+    const ok = await ask(
+      'YouTube への保管を予約しますか？',
+      `クラウドから非公開で YouTube に送ります。3時間ごとの見回りで送るので、パソコンを閉じても大丈夫です。送り終わると、クラウドとこの端末からこの動画を消します（YouTube からはいつでも見られます）。共有リンクは見られなくなります。${r.cloud?.done ? '' : '　まだクラウドに送っていないので、先にクラウドへ送ります。送り終わるまではこのページを開いたままにしてください。'}`,
+      [{ value: 'yes', label: '予約する', kind: 'btn-primary' }],
+    );
+    if (ok !== 'yes') return;
+    try {
+      const cur = await patch(r.id, { ytQueue: { at: Date.now(), error: null } });
+      if (cur.cloud?.done) await cloud.putMeta(cur);
+      else startUpload(r.id); // 送り終わったときの meta.json に予約の目印が入る
+      toast('YouTube への保管を予約しました', 4000);
+      renderYouTubeBox(cur, blob, remote);
+      listeners.forEach((fn) => fn(r.id));
+    } catch (e) {
+      await patch(r.id, { ytQueue: null }).catch(() => {});
+      toast(e.message || '予約できませんでした', 6000);
+    }
+  });
+
   $('#yt-go').addEventListener('click', async () => {
     if (!yt.getClientId()) return openSettings(() => renderYouTubeBox(r, blob, remote), true);
     const btn = $('#yt-go');
@@ -1350,6 +1425,13 @@ async function moveToYouTube(id, res) {
     // 一覧を別の端末でも戻せるように、小さな目印（meta.json）だけ残す
     await cloud.putMeta(cur).catch(() => {});
   }
+  await store.delChunks(id);
+  await patch(id, { local: false, blob: undefined, flat: undefined, upload: undefined, pendingUpload: false });
+}
+
+// 見回り（GitHub Actions）が YouTube に送り終えたもの: クラウド側は見回りが片付けているので、この端末の動画だけ消す
+async function finishYouTube(id, y) {
+  await patch(id, { youtube: { id: String(y.id || ''), url: String(y.url), studio: y.studio ? String(y.studio) : null, at: Date.now() }, ytQueue: null });
   await store.delChunks(id);
   await patch(id, { local: false, blob: undefined, flat: undefined, upload: undefined, pendingUpload: false });
 }

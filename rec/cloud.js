@@ -98,6 +98,8 @@ export function metaFor(rec) {
     cues: rec.cues,
     comments: rec.comments !== false, // 見る人がコメントできるか
     youtube: rec.youtube ? { id: rec.youtube.id, url: rec.youtube.url, studio: rec.youtube.studio } : undefined, // YouTube に移したもの
+    // YouTube への保管の予約。パソコンが閉じていても、GitHub Actions の見回りがクラウドから YouTube に送る
+    ytQueue: rec.ytQueue && !rec.youtube ? { at: rec.ytQueue.at } : undefined,
     author: (getConfig()?.author || '').slice(0, 30), // 共有ページに出す名前
   };
 }
