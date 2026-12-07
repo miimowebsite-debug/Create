@@ -37,8 +37,12 @@ export const CAPTION_ERRORS = {
 
 // 音声認識でテロップを作る（Chrome / Edge）。録画時間を基準にした時刻で記録する
 class Captioner {
-  constructor(clock, onLive, onError) {
+  // track: 録画に使っているマイクの音。対応しているブラウザ（新しめの Chrome）では、これを直接文字起こしに渡す。
+  // 渡さないと、ブラウザは Mac の「サウンド → 入力」で選ばれたマイクを別に聞くので、声が届かないことがある
+  constructor(clock, onLive, onError, track) {
     this.clock = clock;
+    this.track = track && track.readyState === 'live' ? track.clone() : null;
+    this.via = null;
     this.onLive = onLive;
     this.onError = onError;
     this.cues = [];
@@ -70,6 +74,11 @@ class Captioner {
       // 無音（no-speech）や自分で止めたとき（aborted）はいつものことなので知らせない
       const msg = CAPTION_ERRORS[e.error];
       if (!msg) return;
+      // マイクを直接渡したやり方でつまずいたら、次からはブラウザ任せのやり方に戻す
+      if (this.via === 'track' && !this.heard && e.error !== 'not-allowed' && e.error !== 'service-not-allowed') {
+        this.dropTrack();
+        return;
+      }
       this.err = e.error;
       if (e.error === 'not-allowed' || e.error === 'service-not-allowed') this.active = false;
       // 同じ理由は1回だけ知らせる（止まっても付け直すので、何度も起きることがある）
@@ -85,13 +94,34 @@ class Captioner {
     };
   }
   safeStart() {
-    try { this.r.start(); } catch {}
+    if (this.track) {
+      try {
+        this.r.start(this.track);
+        this.via = 'track';
+        return;
+      } catch {
+        this.dropTrack(false);
+      }
+    }
+    try { this.r.start(); this.via = 'default'; } catch {}
+  }
+  // マイクを直接渡すのをやめる（restart=true なら、すぐ付け直す。onend で付け直されるので stop だけでよい）
+  dropTrack(restart = true) {
+    this.track?.stop();
+    this.track = null;
+    this.fellBack = true;
+    if (restart) try { this.r.stop(); } catch {}
   }
   start() {
     this.active = true;
     this.safeStart();
     // 20秒たっても1文字も届かないときは、録画中に知らせる（理由がわかっていればそちらを先に出している）
     clearTimeout(this.watch);
+    clearTimeout(this.watchTrack);
+    // マイクを直接渡しても10秒なにも届かなければ、ブラウザ任せのやり方も試す
+    this.watchTrack = setTimeout(() => {
+      if (this.active && !this.heard && this.track) this.dropTrack();
+    }, 10000);
     this.watch = setTimeout(() => {
       if (this.active && !this.heard && !this.warned) {
         this.warned = 'silent';
@@ -99,10 +129,10 @@ class Captioner {
       }
     }, 20000);
   }
-  pause() { this.active = false; clearTimeout(this.watch); try { this.r.stop(); } catch {} }
+  pause() { this.active = false; clearTimeout(this.watch); clearTimeout(this.watchTrack); try { this.r.stop(); } catch {} }
   // 録り終わったあとに「なぜ文字にならなかったか」を出すための記録
-  info() { return { on: true, heard: !!this.heard, err: this.err || null }; }
-  stop() { this.pause(); return this.snapshot(); }
+  info() { return { on: true, heard: !!this.heard, err: this.err || null, via: this.via, fellBack: !!this.fellBack, ua: navigator.userAgent.slice(0, 200) }; }
+  stop() { this.pause(); this.track?.stop(); return this.snapshot(); }
   snapshot() { return [...this.cues].sort((a, b) => a.start - b.start); }
 }
 
@@ -280,7 +310,7 @@ export class Recorder {
     this.state = 'recording';
     this.segStart = performance.now();
     if (this.captions && canCaption()) {
-      this.cap = new Captioner(this.clock, (t) => this.onLive?.(t), (m) => this.onWarn?.(m));
+      this.cap = new Captioner(this.clock, (t) => this.onLive?.(t), (m) => this.onWarn?.(m), this.user?.getAudioTracks()[0]);
       this.cap.start();
     }
   }
@@ -331,7 +361,8 @@ export class Recorder {
   dispose() {
     this.state = 'idle';
     this.stopTick?.();
-    this.cap?.pause();
+    // 破棄したときも、文字起こし用に借りたマイクを返す（返さないとマイク使用中の表示が残る）
+    this.cap?.stop();
     try { if (this.mr && this.mr.state !== 'inactive') this.mr.stop(); } catch {}
     for (const s of this.streams) s.getTracks().forEach((t) => t.stop());
     this.audioCtx?.close();
