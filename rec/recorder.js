@@ -361,7 +361,8 @@ export class Recorder {
   dispose() {
     this.state = 'idle';
     this.stopTick?.();
-    this.cap?.pause();
+    // 破棄したときも、文字起こし用に借りたマイクを返す（返さないとマイク使用中の表示が残る）
+    this.cap?.stop();
     try { if (this.mr && this.mr.state !== 'inactive') this.mr.stop(); } catch {}
     for (const s of this.streams) s.getTracks().forEach((t) => t.stop());
     this.audioCtx?.close();

@@ -96,7 +96,9 @@ function startUpload(id) {
       state.running = false;
       if (e.overLimit) {
         // 上限で止まったものは自動では送り直さない
-        await patch(id, { pendingUpload: false });
+        const cur = await patch(id, { pendingUpload: false });
+        // YouTube の予約はクラウド経由なので、送れなかったことを予約の欄にも出す
+        if (cur?.ytQueue && !cur.youtube) await patch(id, { ytQueue: { ...cur.ytQueue, error: 'クラウドの上限に達して、クラウドに送れませんでした。予約をやめて「今すぐこのパソコンから送る」を使ってください' } });
         toast('クラウドの上限に達したので、この動画は送っていません（課金はされません）', 5000);
       }
       emit(id);
@@ -340,6 +342,8 @@ async function syncFromCloud() {
           cloud: { done: true, at: it.uploaded },
           sharedUrl: cloud.watchUrl(cloud.getConfig(), it.id),
           ...(m.youtube?.url ? { youtube: { id: String(m.youtube.id || ''), url: String(m.youtube.url), studio: m.youtube.studio ? String(m.youtube.studio) : null } } : {}),
+          // YouTube に予約中のもの（ブラウザのデータを消しても、予約中と分かるように）
+          ...(m.ytQueue && !m.youtube?.url ? { ytQueue: { at: Number(m.ytQueue.at) || Date.now(), error: m.ytQueue.error ? String(m.ytQueue.error).slice(0, 300) : null } } : {}),
         });
         changed = true;
       } catch {}
@@ -364,7 +368,7 @@ async function syncFromCloud() {
     for (const r of local) {
       if (!r.cloud?.done || cloudIds.has(r.id) || uploads.get(r.id)?.running) continue;
       if (r.local === false) await store.del(r.id);
-      else await patch(r.id, { cloud: null, sharedUrl: null });
+      else await patch(r.id, { cloud: null, sharedUrl: null, ...(r.ytQueue && !r.youtube ? { ytQueue: null } : {}) });
       changed = true;
     }
     if (changed) await renderLibrary();
@@ -1160,7 +1164,7 @@ async function renderDetail(id) {
   };
   const paintTranscript = () => {
     const t = transcriptText();
-    $('#transcript').value = t || noTranscriptReason(r.capInfo);
+    $('#transcript').value = t || (r.imported ? '文字起こしはまだありません。取り込んだ動画には、テロップは自動で付きません。下の「＋ 今の位置にテロップを追加」で付けられます。' : noTranscriptReason(r.capInfo));
     $('#copy-text').disabled = !t;
     $('#save-text').hidden = !t;
   };
@@ -1503,7 +1507,8 @@ async function renderShareBox(id) {
       const onlyCloud = r.local === false;
       const choice = await ask(
         '共有をやめますか？',
-        onlyCloud ? 'この動画はクラウドにしかないので、共有をやめると動画そのものが消えます。元に戻せません。' : 'クラウドから動画を消すので、リンクを開いても見られなくなります。この端末の録画は残ります。',
+        (onlyCloud ? 'この動画はクラウドにしかないので、共有をやめると動画そのものが消えます。元に戻せません。' : 'クラウドから動画を消すので、リンクを開いても見られなくなります。この端末の録画は残ります。') +
+          (r.ytQueue && !r.youtube ? '　YouTube への保管の予約も取り消されます（予約はクラウドから送る仕組みのため）。' : ''),
         [{ value: 'yes', label: onlyCloud ? '消す' : '共有をやめる', kind: 'btn-primary' }],
       );
       if (choice !== 'yes') return;
@@ -1514,9 +1519,10 @@ async function renderShareBox(id) {
           location.hash = '';
           return;
         }
-        await patch(id, { cloud: null, sharedUrl: null });
+        await patch(id, { cloud: null, sharedUrl: null, ...(r.ytQueue && !r.youtube ? { ytQueue: null } : {}) });
         toast('共有をやめました');
-        renderShareBox(id);
+        // 共有・YouTube の欄をどちらも今の状態で出し直す
+        route();
       } catch (e) {
         toast(e.message, 4000);
       }
