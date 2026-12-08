@@ -296,6 +296,9 @@ code { font-size: 12.5px; background: var(--surface-2); padding: 1px 5px; border
   flex: 1; min-width: 0; border: 1px solid var(--line); border-radius: 999px; padding: 5px 14px; background: var(--surface-2); font-size: 12px;
 }
 .progress { height: 3px; border-radius: 2px; background: var(--surface-2); overflow: hidden; }
+.asr { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; margin-top: 4px; }
+.asr[hidden] { display: none; }
+.asr .progress { align-self: stretch; }
 .progress > i { display: block; height: 100%; background: var(--accent); width: 0; transition: width 0.2s; }
 
 .cues { display: flex; flex-direction: column; gap: 2px; max-height: 60vh; overflow-y: auto; }
