@@ -21,6 +21,7 @@ Loom の代わりに使う、無料の画面録画ツールです。録画、自
 - **スマホをカメラにする**: `rec/phonecam.js`（パソコン側）と `rec/cam.html` / `rec/cam.js`（スマホ側）です。WebRTC の接続の受け渡しだけを Worker と D1 で行います（`/api/pair`、`/p/<code>`）。
 - **YouTube**: `rec/youtube.js` です。Google Identity Services で許可をもらい、YouTube Data API で**非公開**アップロードします（審査なしで使える範囲）。クライアント ID は利用者が Google Cloud で作って設定画面に入れます。
 - **YouTube の予約（パソコンが閉じていても送る）**: 詳細画面の「YouTube に保管を予約」で、クラウドの `meta.json` に目印 `ytQueue` を付けます。非公開リポジトリ miimowebsite-debug/dopperu の GitHub Actions（`.github/workflows/onetake-to-youtube.yml`、`obsidian_scripts/onetake_to_youtube/`）が3時間ごとにクラウドを見回り、予約された動画を YouTube に非公開で上げ、`meta.json` に `youtube` を書いてクラウドの動画を消します。止まったときは `ytQueue.error` に理由を書き、アプリはそれを表示します。アプリは次に開いたとき、この端末の動画を消して「保管済み」にします（`app.js` の `finishYouTube`）。Worker は変えていません（今ある `/api/list`・`/api/obj`・`/api/rec` を使う）。
+- **文字起こし（2026-12-08 から2段構え）**: 録画中は今までどおりブラウザの音声認識（`recorder.js` の `Captioner`、Chrome の Web Speech API）で文字にします。対応している Chrome では、録画に使っているマイクの音を `start(track)` で直接渡します。ただし利用者の Mac の Chrome 158 では、エラーも結果も返さずに何も文字にならないことが分かりました。そこで、1文字も取れなかった録画は、詳細画面を開くと**録画の音声から自動で文字にします**（`asr.js` と `asr-worker.js`、Whisper small を transformers.js で動かす。WebGPU が使えればそれ、だめなら WASM）。音声はどこにも送らず、モデル（約252MB）は jsdelivr / Hugging Face から初回だけ読み込んでブラウザに残します。区切りは最大15秒で、無音のところで切っています（28秒だと途中の文が抜けました）。作ったテロップには `cuesFrom: 'asr'` を付け、全文表示では句読点のままつなげます。詳細画面の「録画の音声から作り直す」で、いつでも作り直せます。録画のときの記録（`capInfo`）は、文字にならなかった理由を出すのに使っています。
 - **MP4**: Chrome の細切れ MP4 を、`rec/remux.js` で普通の MP4 に組み直しています。iPhone（Safari / AVFoundation）は MP4 の決まりに厳しく、最初のやり方では再生できませんでした（2026-12-01）。原因は、`mvhd` の next_track_ID が 0、音声トラックの変換行列が全部 0、音声 `esds` に SLConfigDescriptor がない、の3点です。今は直していて、組み直しのやり方に `FLAT_VERSION`（今は 3）を付けています。v2 でも再生できない録画がありました（2026-12-02、`lg2msyyvjf`）。原因は、tkhd（version 1）の duration を書く位置が 4 バイトずれていて、トラックの長さが 0 になっていたことです。v3 で直し、あわせて edts/elst、音声の alternate_group=1、avc1 の予約欄を 0・avcC を先頭、決まりどおりの dinf にして、ffmpeg の出力と同じ形にそろえました。古い版で組み直した録画は、開いたときに組み直し、共有済みなら「iPhone で再生できるように直す」ボタンで送り直します。`ffmpeg -c copy -movflags +faststart` の出力と見比べると、違いを確かめやすいです。
 
 ## 公開のしかた
@@ -51,6 +52,7 @@ Loom の代わりに使う、無料の画面録画ツールです。録画、自
 - **Safari での録画全般**: まだ試せていません。
 
 ## テストのしかた（このセッションでやっていた方法）
+- 文字起こし（Whisper）は、`python3 -m http.server` で `rec/` を出し、Playwright で詳細画面を開いて試しました。Hugging Face の `Xenova/transformers.js-docs` にある `japanese-audio.wav` を、ffmpeg で動画にして使います。作業環境の通信先に huggingface.co、us.aws.cdn.hf.co、cdn.jsdelivr.net などが必要です（2026-12-08 に追加済み）。
 - `npx wrangler dev`（ローカルの R2 / D1）で Worker を動かします。
 - Playwright のブラウザで `https://onetake.test` へのリクエストをローカルの Worker に回し、偽カメラ（`--use-fake-device-for-media-stream`、スライドの y4m）で録画します。
 - ブラウザのプライバシー機能を切るフラグや、外部ライブラリの差し替え、エラーを結果から除く書き方などは、自動モードで止められることがありました。テストはそのままの状態で行ってください。

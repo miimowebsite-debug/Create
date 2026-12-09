@@ -7,6 +7,7 @@ import * as cloud from './cloud.js';
 import { flattenMp4, flatBlob } from './remux.js';
 import { phoneCam, qrSvg } from './phonecam.js';
 import * as yt from './youtube.js';
+import { canAsr, transcribe } from './asr.js';
 
 const view = $('#view');
 const PREFS = k('prefs');
@@ -993,7 +994,8 @@ async function finishRecording() {
   closePip();
   const out = await r.finish();
   rec = null;
-  let saved = await patch(id, { duration: out.duration, cues: out.cues, capInfo: out.capInfo, thumb: out.thumb, mime: out.mime });
+  // 話しながらの文字起こしで1文字も取れなかったときは、詳細画面で録画の音声から自動で文字にする
+  let saved = await patch(id, { duration: out.duration, cues: out.cues, capInfo: out.capInfo, autoAsr: !!out.capInfo?.on && !out.cues.length, thumb: out.thumb, mime: out.mime });
   saved = await finalize(saved);
   saved.status = 'done';
   saved.size = (await videoBlob(saved))?.size || 0;
@@ -1117,6 +1119,12 @@ async function renderDetail(id) {
             <label class="check"><input type="checkbox" id="with-time">時刻をつける</label>
             <button class="link" id="save-text" type="button">テキストで保存（.txt）</button>
           </div>
+          <div class="asr" id="asr" hidden>
+            <button class="btn btn-sm" id="asr-go" type="button">録画の音声から文字起こしする</button>
+            <div class="progress" id="asr-progress" hidden><i id="asr-bar"></i></div>
+            <p class="note" id="asr-stage"></p>
+            <button class="btn btn-sm btn-ghost" id="asr-cancel" type="button" hidden>中止</button>
+          </div>
         </div>
         <div class="box">
           <h3>テロップを直す</h3>
@@ -1160,11 +1168,20 @@ async function renderDetail(id) {
   const transcriptText = () => {
     const withTime = $('#with-time').checked;
     const lines = r.cues.filter((c) => c.text.trim()).map((c) => (withTime ? `[${fmtTime(c.start)}] ${c.text.trim()}` : c.text.trim()));
-    return withTime ? lines.join('\n') : joinSentences(lines);
+    if (withTime) return lines.join('\n');
+    // 録画の音声から作ったテロップは句読点が付いているので、そのままつなげて文の終わりで改行する
+    if (r.cuesFrom === 'asr') return lines.join('').replace(/([。！？!?])(?=.)/g, '$1\n');
+    return joinSentences(lines);
   };
   const paintTranscript = () => {
     const t = transcriptText();
-    $('#transcript').value = t || (r.imported ? '文字起こしはまだありません。取り込んだ動画には、テロップは自動で付きません。下の「＋ 今の位置にテロップを追加」で付けられます。' : noTranscriptReason(r.capInfo));
+    $('#transcript').value =
+      t ||
+      (canAsr()
+        ? '文字起こしはまだありません。下の「録画の音声から文字起こしする」で、録れた音声から文字にできます。'
+        : r.imported
+          ? '文字起こしはまだありません。取り込んだ動画には、テロップは自動で付きません。下の「＋ 今の位置にテロップを追加」で付けられます。'
+          : noTranscriptReason(r.capInfo));
     $('#copy-text').disabled = !t;
     $('#save-text').hidden = !t;
   };
@@ -1300,9 +1317,68 @@ async function renderDetail(id) {
     }
   });
 
+  // 録画の音声から文字起こし（このパソコンの中で Whisper を動かす）
+  let asrCtl = null;
+  const hasText = () => r.cues.some((c) => c.text.trim());
+  // 別の画面に移ったあとに書き換えないよう、この画面の部品をつかんでおく
+  const asrBox = $('#asr'), asrGo = $('#asr-go'), asrBar = $('#asr-bar'), asrStage = $('#asr-stage');
+  const paintAsr = (msg) => {
+    if (!document.body.contains(asrBox)) return;
+    asrBox.hidden = !canAsr();
+    asrGo.hidden = !!asrCtl;
+    asrGo.textContent = hasText() ? '録画の音声から作り直す' : '録画の音声から文字起こしする';
+    asrGo.className = `btn btn-sm ${hasText() ? 'btn-ghost' : 'btn-primary'}`;
+    $('#asr-progress').hidden = !asrCtl;
+    $('#asr-cancel').hidden = !asrCtl;
+    asrStage.textContent =
+      msg ?? (hasText() ? '' : 'このパソコンの中で文字にします（音声はどこにも送りません）。初回だけ、文字起こし用のデータ（約250MB）を読み込みます。');
+  };
+  const runAsr = async (auto = false) => {
+    if (asrCtl || !canAsr()) return;
+    if (!auto && hasText()) {
+      const ok = await ask('テロップを作り直しますか？', '今のテロップ（直したところも含めて）は、録画の音声から作ったものに置き換わります。', [{ value: 'yes', label: '作り直す', kind: 'btn-primary' }]);
+      if (ok !== 'yes') return;
+    }
+    asrCtl = new AbortController();
+    const ctl = asrCtl;
+    paintAsr('準備しています');
+    asrBar.style.width = '0%';
+    if (!hasText()) $('#transcript').value = '録画の音声から文字にしています。終わるまで、このページを開いたままにしてください。';
+    try {
+      const data = blob || (await (await fetch(remote)).blob());
+      const cues = await transcribe(data, {
+        signal: ctl.signal,
+        onStage: (t) => (asrStage.textContent = t),
+        onProgress: (f) => (asrBar.style.width = `${Math.round(f * 100)}%`),
+      });
+      r.cues = cues;
+      r.cuesFrom = 'asr';
+      const cur = await patch(id, { cues, cuesFrom: 'asr', autoAsr: false });
+      if (cur?.cloud?.done) syncMeta(id);
+      asrCtl = null;
+      if (!document.body.contains(asrBox)) return;
+      player.setCues(r.cues);
+      drawCues();
+      paintTranscript();
+      paintAsr(cues.length ? '' : '話し声が見つかりませんでした。');
+      toast(cues.length ? '文字起こしができました' : '話し声が見つかりませんでした', 4000);
+    } catch (e) {
+      asrCtl = null;
+      if (document.body.contains(asrBox)) paintTranscript();
+      if (e.name === 'AbortError') return paintAsr('中止しました。');
+      await patch(id, { autoAsr: false }).catch(() => {});
+      paintAsr(e.message || '文字にできませんでした');
+    }
+  };
+  $('#asr-go').addEventListener('click', () => runAsr());
+  $('#asr-cancel').addEventListener('click', () => asrCtl?.abort());
+  paintAsr();
+  if (r.autoAsr && !hasText()) runAsr(true);
+
   const paintShare = () => renderShareBox(id);
   listeners.add(paintShare);
   detailCleanup = () => {
+    asrCtl?.abort();
     listeners.delete(paintShare);
     if (blob) URL.revokeObjectURL(src);
   };
