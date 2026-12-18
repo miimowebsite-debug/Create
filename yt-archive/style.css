@@ -1,0 +1,8 @@
+body{margin:0;background:#fbfaf7;color:#2b2b2b;font-family:"Hiragino Sans","Noto Sans JP",system-ui,sans-serif;line-height:1.85}
+main{max-width:720px;margin:0 auto;padding:48px 22px 72px}
+h1{font-size:1.6rem;margin:0 0 6px}
+h2{font-size:1.1rem;margin:2em 0 .4em;border-left:4px solid #8a6a2f;padding-left:10px}
+.sub{color:#777;font-size:.9rem;margin:0 0 2em}
+nav{display:flex;gap:18px;flex-wrap:wrap;font-size:.9rem;margin-top:3em;padding-top:1.2em;border-top:1px solid #ddd}
+a{color:#7a4d2f}
+li{margin:.25em 0}
