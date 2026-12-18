@@ -53,6 +53,19 @@ function u64(n) {
   new DataView(a.buffer).setBigUint64(0, BigInt(Math.max(0, Math.round(n))));
   return a;
 }
+// 数の並びをまとめて書き出す（長い録画では数十万個になるので、引数に展開しない）
+function u32s(list) {
+  const a = new Uint8Array(list.length * 4);
+  const dv = new DataView(a.buffer);
+  for (let i = 0; i < list.length; i++) dv.setUint32(i * 4, list[i] >>> 0);
+  return a;
+}
+function u64s(list) {
+  const a = new Uint8Array(list.length * 8);
+  const dv = new DataView(a.buffer);
+  for (let i = 0; i < list.length; i++) dv.setBigUint64(i * 8, BigInt(Math.max(0, Math.round(list[i]))));
+  return a;
+}
 function concat(parts) {
   const len = parts.reduce((n, p) => n + p.length, 0);
   const out = new Uint8Array(len);
@@ -274,7 +287,7 @@ export async function flattenMp4(blob) {
         if (last && last[1] === d) last[0]++;
         else stts.push([1, d]);
       }
-      const sttsBox = full('stts', 0, 0, u32(stts.length), ...stts.flatMap(([c, d]) => [u32(c), u32(d)]));
+      const sttsBox = full('stts', 0, 0, u32(stts.length), u32s(stts.flat()));
       let cttsBox = new Uint8Array(0);
       if (tr.ctos.some((c) => c !== 0)) {
         const runs = [];
@@ -283,23 +296,23 @@ export async function flattenMp4(blob) {
           if (last && last[1] === c) last[0]++;
           else runs.push([1, c]);
         }
-        cttsBox = full('ctts', tr.ctos.some((c) => c < 0) ? 1 : 0, 0, u32(runs.length), ...runs.flatMap(([n, c]) => [u32(n), u32(c)]));
+        cttsBox = full('ctts', tr.ctos.some((c) => c < 0) ? 1 : 0, 0, u32(runs.length), u32s(runs.flat()));
       }
       let stssBox = new Uint8Array(0);
       if (tr.handler === 'vide' && tr.syncs.some((s) => !s)) {
         const idx = [];
         tr.syncs.forEach((s, i) => s && idx.push(i + 1));
-        stssBox = full('stss', 0, 0, u32(idx.length), ...idx.map(u32));
+        stssBox = full('stss', 0, 0, u32(idx.length), u32s(idx));
       }
       const stsc = [];
       tr.chunks.forEach((c, i) => {
         const last = stsc[stsc.length - 1];
         if (!last || last[1] !== c.count) stsc.push([i + 1, c.count]);
       });
-      const stscBox = full('stsc', 0, 0, u32(stsc.length), ...stsc.flatMap(([f, n]) => [u32(f), u32(n), u32(1)]));
-      const stszBox = full('stsz', 0, 0, u32(0), u32(tr.sizes.length), ...tr.sizes.map(u32));
+      const stscBox = full('stsc', 0, 0, u32(stsc.length), u32s(stsc.flatMap(([f, n]) => [f, n, 1])));
+      const stszBox = full('stsz', 0, 0, u32(0), u32(tr.sizes.length), u32s(tr.sizes));
       const offsets = tr.chunks.map((c) => dataStart + toOut(c.pos));
-      const coBox = small ? full('stco', 0, 0, u32(offsets.length), ...offsets.map(u32)) : full('co64', 0, 0, u32(offsets.length), ...offsets.map(u64));
+      const coBox = small ? full('stco', 0, 0, u32(offsets.length), u32s(offsets)) : full('co64', 0, 0, u32(offsets.length), u64s(offsets));
       const stsd = tr.handler === 'soun' ? fixAudioStsd(tr.stsd, tr, mediaDur) : fixVideoStsd(tr.stsd);
       const stbl = box('stbl', stsd, sttsBox, cttsBox, stssBox, stscBox, stszBox, coBox);
       const minf = box('minf', ...tr.minfHead, stbl);
@@ -434,7 +447,7 @@ function fixAudioStsd(stsd, tr, mediaDur) {
     const totalBytes = tr.sizes.reduce((a, b) => a + b, 0);
     const seconds = mediaDur / tr.timescale || 1;
     const avg = Math.round((totalBytes * 8) / seconds);
-    const maxSize = Math.max(...tr.sizes);
+    const maxSize = tr.sizes.reduce((m, n) => (n > m ? n : m), 0);
     const dcd = descriptor(
       0x04,
       new Uint8Array([0x40, 0x15, (maxSize >> 16) & 0xff, (maxSize >> 8) & 0xff, maxSize & 0xff]),
