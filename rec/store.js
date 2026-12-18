@@ -113,8 +113,10 @@ export function formatInfo(rec) {
 // 録画データを「普通の MP4」に組み直す情報を作って記録に入れる
 // 古いやり方で組み直した録画を、今のやり方で組み直して記録を更新する。
 // すでにクラウドに送ってあれば needsReupload を立てる（iPhone で再生できるように送り直すため）
+// 組み直しに失敗していた録画（長い録画で止まっていた不具合、2026-12-18 に修正）も、ここで組み直す。
 export async function refreshFlat(rec) {
-  if (!rec.flat || (rec.flat.version || 1) >= FLAT_VERSION || rec.blob) return rec;
+  if (rec.blob || !/mp4/.test(rec.mime || '')) return rec;
+  if (rec.flat && (rec.flat.version || 1) >= FLAT_VERSION) return rec;
   const parts = await store.chunks(rec.id);
   if (!parts.length) return rec;
   const flat = await flattenMp4(new Blob(parts)).catch(() => null);
@@ -122,6 +124,9 @@ export async function refreshFlat(rec) {
   return (
     (await store.patch(rec.id, (cur) => ({
       flat,
+      codecs: flat.codecs,
+      mime: 'video/mp4',
+      ...(flat.duration > 0 ? { duration: flat.duration } : {}),
       size: flat.header.length + flat.ranges.reduce((n, [a, b]) => n + (b - a), 0),
       needsReupload: !!cur.cloud?.done,
     }))) || rec
